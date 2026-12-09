@@ -58,6 +58,12 @@ export function classifyStatus(status, body = {}) {
   if (status === 409 && (body.error === 'hash_mismatch' || body.error === 'missing_chunks' || body.error === 'not_uploading')) {
     return new DropError(KIND.RESTART, msg, next, { status, code: body.error });
   }
+  if (status === 409 && body.error === 'sha_conflict') {
+    return new DropError(KIND.RESTART, msg, next, { status, code: body.error, newTransfer: true });
+  }
+  if (status === 409 && body.error === 'failed') {
+    return new DropError(KIND.PERMANENT, msg, next || 'Tap Retry.', { status, code: body.error });
+  }
   if (status === 409 && body.error === 'chunk_conflict') {
     return new DropError(KIND.UNREADABLE, 'The file changed on the phone while it was being sent.', 'Share the file again.', { status, code: body.error });
   }

@@ -317,7 +317,7 @@ def test_expiry_and_cleanup(tmp_path):
 
 def test_free_space_check(tmp_path):
     svc = make_svc(tmp_path)
-    svc.cfg.reserve_bytes = storage.free_bytes(tmp_path) + 1
+    svc.cfg.reserve_bytes = storage.free_bytes(tmp_path) + 1024**3  # margin: free space moves during a run
 
     async def go():
         with pytest.raises(TransferError) as e:
@@ -326,6 +326,26 @@ def test_free_space_check(tmp_path):
 
     err = run(go())
     assert err.status == 507 and err.code == "disk_full" and err.next_step
+
+
+def test_free_space_counts_other_unfinished_uploads(tmp_path):
+    svc = make_svc(tmp_path)
+    free = storage.free_bytes(tmp_path)
+    svc.cfg.reserve_bytes = 0
+    big = int(free * 0.6)
+
+    async def go():
+        a = await svc.create(None, {"transfer_id": "spaceA000001", "name": "a.mov", "size": big})
+        assert a["state"] == "uploading"
+        # Each file fits alone, but not both: the second is refused up front.
+        with pytest.raises(TransferError) as e:
+            await svc.create(None, {"transfer_id": "spaceB000001", "name": "b.mov", "size": big})
+        return e.value
+
+    err = run(go())
+    assert err.status == 507
+    assert not list(tmp_path.rglob("spaceB000001*")), "refused upload leaves no staging file"
+    assert list(tmp_path.rglob("spaceA000001.part"))
 
 
 def test_cancel(tmp_path):

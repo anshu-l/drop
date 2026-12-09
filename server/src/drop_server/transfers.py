@@ -91,6 +91,7 @@ class TransferService:
         self._chunk_locks: dict[tuple[str, int], asyncio.Lock] = {}
         self._verify_tasks: dict[str, asyncio.Task] = {}
         self._publish_lock = asyncio.Lock()
+        self._held_lock = asyncio.Lock()
 
     # ------------------------------------------------------------------ helpers
     def dest_available(self) -> bool:
@@ -149,8 +150,19 @@ class TransferService:
         cols = ", ".join(f"{k} = ?" for k in fields)
         conn.execute(f"UPDATE uploads SET {cols} WHERE transfer_id = ?", (*fields.values(), tid))
 
-    def _check_space(self, staging_dir: Path, needed: int) -> None:
+    @staticmethod
+    def _outstanding(conn, exclude_tid: str) -> int:
+        """Bytes still to arrive for other unfinished uploads: space they will need too."""
+        total = conn.execute("SELECT COALESCE(SUM(size), 0) FROM uploads WHERE state = ? AND transfer_id != ?",
+                             (S.UPLOADING, exclude_tid)).fetchone()[0]
+        got = conn.execute("SELECT COALESCE(SUM(c.size), 0) FROM chunks c JOIN uploads u USING (transfer_id)"
+                           " WHERE u.state = ? AND u.transfer_id != ?", (S.UPLOADING, exclude_tid)).fetchone()[0]
+        return max(0, total - got)
+
+    def _check_space(self, staging_dir: Path, needed: int, conn=None, tid: str = "") -> None:
         free = storage.free_bytes(staging_dir)
+        if conn is not None:
+            free -= self._outstanding(conn, tid)  # conservative: counts other uploads on any drive
         if free - needed < self.cfg.reserve_bytes:
             raise TransferError(
                 507,
@@ -250,15 +262,19 @@ class TransferService:
                     out = self._public(conn, self._row(conn, cur_tid))
                     if row["state"] in (S.UPLOADING, S.FAILED, S.EXPIRED):
                         missing = size - out["received_bytes"]
-                        self._check_space(Path(self._row(conn, cur_tid)["staging_path"]).parent, missing)
+                        self._check_space(Path(self._row(conn, cur_tid)["staging_path"]).parent, missing, conn, cur_tid)
                     conn.execute("COMMIT")
                     out["adopted"] = adopted
                     return out
                 # New upload.
                 staging = self._new_staging_path(tid)
-                self._check_space(staging.parent, size)
-                if not self.dest_available() and self.cfg.missing_drive == "fallback":
-                    self._check_space(Path(self.cfg.fallback_root), size)
+                try:
+                    self._check_space(staging.parent, size, conn, tid)
+                    if not self.dest_available() and self.cfg.missing_drive == "fallback":
+                        self._check_space(Path(self.cfg.fallback_root), size, conn, tid)
+                except TransferError:
+                    self._unlink(str(staging))
+                    raise
                 n = num_chunks(size, chunk_size)
                 conn.execute(
                     "INSERT INTO uploads(transfer_id, name, orig_name, size, mtime_ms, mime, fingerprint, chunk_size,"
@@ -280,7 +296,12 @@ class TransferService:
                     conn.execute("ROLLBACK")
                 raise
 
-        out = await self.db.run(_create)
+        try:
+            out = await self.db.run(_create)
+        except TransferError as e:
+            if e.status == 507 and self.notifier:
+                self.notifier.failed(name, e.message)  # fail loudly on the Mac too, not only on the phone
+            raise
         out["likely_duplicate"] = await self._likely_duplicate(fp, size) if out["state"] == S.UPLOADING else False
         if out.get("adopted"):
             log.info("resume_by_fingerprint", extra={"tid": out["transfer_id"], "requested_tid": tid})
@@ -342,6 +363,27 @@ class TransferService:
 
     # ------------------------------------------------------------------ chunks
     async def put_chunk(self, tid: str, idx: int, claimed_sha: str, body) -> dict:
+        ctx: dict = {}
+        try:
+            return await self._put_chunk(tid, idx, claimed_sha, body, ctx)
+        except Exception:
+            if ctx.get("staging"):
+                await self._drop_if_orphan(tid, ctx["staging"])
+            raise
+
+    async def _drop_if_orphan(self, tid: str, staging: str) -> None:
+        """A chunk that was writing while its upload was cancelled, expired or discarded may have re-created the
+        staging file (opened with O_CREAT). Delete it if no unfinished upload owns that path any more."""
+        def _owned(conn):
+            cur = self._row(conn, tid)
+            if cur is None or cur["staging_path"] != staging:
+                return False
+            return not (cur["state"] == S.FAILED and not self._received(conn, tid))
+
+        if not await self.db.run(_owned):
+            self._unlink(staging)
+
+    async def _put_chunk(self, tid: str, idx: int, claimed_sha: str, body, ctx: dict) -> dict:
         claimed_sha = (claimed_sha or "").lower()
         if not SHA_RE.match(claimed_sha):
             await _drain(body)
@@ -385,6 +427,7 @@ class TransferService:
                 return {"transfer_id": tid, "idx": idx, "state": S.UPLOADING, "duplicate": True}
 
             offset = idx * row["chunk_size"]
+            ctx["staging"] = staging
             try:
                 total, digest = await self._write_chunk(staging, offset, expected, body)
             except TransferError:
@@ -413,7 +456,7 @@ class TransferService:
                 try:
                     cur = self._row(conn, tid)
                     if cur is None or cur["state"] != S.UPLOADING or cur["staging_path"] != staging:
-                        conn.execute("ROLLBACK")
+                        conn.execute("ROLLBACK")  # cancelled/reset meanwhile; put_chunk drops an orphaned file
                         return False
                     conn.execute(
                         "INSERT OR IGNORE INTO chunks(transfer_id, idx, sha256, size) VALUES (?,?,?,?)",
@@ -502,7 +545,16 @@ class TransferService:
                     conn.execute("ROLLBACK")
                     return ("missing", None)
                 st = row["state"]
-                if st in (S.DONE, S.ALREADY, S.VERIFYING, S.FAILED):
+                if st in (S.DONE, S.ALREADY, S.VERIFYING):
+                    # Idempotent repeat, but only for the same content: a different whole-file hash means
+                    # another file ended up on this transfer ID and must not be told "done".
+                    known = row["sha256"] or row["expected_sha256"]
+                    if known and known != sha256:
+                        conn.execute("ROLLBACK")
+                        return ("conflict", None)
+                    conn.execute("ROLLBACK")
+                    return (st, self._public(conn, row))
+                if st == S.FAILED:
                     conn.execute("ROLLBACK")
                     return (st, self._public(conn, row))
                 if st == S.EXPIRED:
@@ -529,7 +581,12 @@ class TransferService:
         if status == "incomplete":
             raise TransferError(409, "missing_chunks", "The Mac is still missing parts of this file.",
                                 "They will be re-sent.", received=pub["received"])
-        if status in (S.DONE, S.ALREADY, S.FAILED):
+        if status == "conflict":
+            raise TransferError(409, "sha_conflict", "The Mac holds different content under this transfer.",
+                                "Drop sends the file again as a new transfer.")
+        if status == S.FAILED:
+            raise self._failed_error(pub)
+        if status in (S.DONE, S.ALREADY):
             return pub
         task = self._verify_tasks.get(tid)
         if task is None or task.done():
@@ -540,17 +597,27 @@ class TransferService:
         except asyncio.TimeoutError:
             pass
         out = await self.get(tid)
+        if out["state"] == S.FAILED:
+            raise self._failed_error(out)
         if out["state"] == S.UPLOADING and out.get("reason") == "hash_mismatch":
             raise TransferError(409, "hash_mismatch", "The whole-file check failed; the file will be re-sent.",
                                 "Nothing to do; Drop re-sends automatically.", received=out["received"])
         return out
+
+    @staticmethod
+    def _failed_error(pub: dict) -> TransferError:
+        # Never a 200: a failed file must not look like a finished one to any client.
+        return TransferError(409, "failed", pub.get("reason") or "The Mac could not save this file.", "Tap Retry.")
 
     async def _verify_and_publish(self, tid: str) -> None:
         try:
             await self._verify_and_publish_inner(tid)
         except Exception as e:  # never leave a file stuck in verifying silently
             log.exception("verify_crash", extra={"tid": tid})
-            await self._fail(tid, f"Internal error while saving: {e}")
+            if isinstance(e, OSError) and e.errno == errno.ENOSPC:
+                await self._fail(tid, "Not enough space on the destination drive. Free up space, then tap Retry.")
+            else:
+                await self._fail(tid, f"Internal error while saving: {e}")
         finally:
             self._verify_tasks.pop(tid, None)
 
@@ -618,7 +685,9 @@ class TransferService:
             dup = await self.db.run(
                 lambda c: c.execute("SELECT path, size FROM delivered WHERE sha256 = ?", (sha,)).fetchone()
             )
-            if dup is not None and os.path.isfile(dup["path"]) and os.path.getsize(dup["path"]) == row["size"]:
+            if dup is not None and os.path.isfile(dup["path"]) and os.path.getsize(dup["path"]) == row["size"] and \
+                    await asyncio.to_thread(storage.sha256_file, Path(dup["path"])) == sha:
+                # Re-hashed: a Mac copy edited in place (same size) no longer counts as "already on Mac".
                 await self._finish(tid, S.ALREADY, dup["path"], sha, staging, index=False)
                 return
             root, held = self._target_root()
@@ -669,6 +738,8 @@ class TransferService:
             await asyncio.to_thread(tmp_dir.mkdir, parents=True, exist_ok=True)
             tmp = tmp_dir / f"{tid}.copy"
             self._unlink(str(tmp))
+            if storage.free_bytes(tmp_dir) - row["size"] < self.cfg.reserve_bytes:
+                raise OSError(errno.ENOSPC, "Not enough space on the destination drive")
             copied_sha = await asyncio.to_thread(storage.copy_file_synced, src, tmp)
             if copied_sha != sha:
                 self._unlink(str(tmp))
@@ -689,8 +760,10 @@ class TransferService:
                 if os.path.isfile(target) and os.path.getsize(target) == row["size"]:
                     existing_sha = await asyncio.to_thread(storage.sha256_file, target)
                     if existing_sha == sha:
+                        # The verified copy is redundant: an identical file is already there.
                         if cross:
                             self._unlink(str(src_for_rename))
+                        self._unlink(str(src))
                         return (S.ALREADY, str(target))
                 n += 1
                 continue
@@ -866,6 +939,11 @@ class TransferService:
         return removed
 
     async def publish_held(self) -> int:
+        # Called from both the housekeeping loop and the drive watcher: one at a time.
+        async with self._held_lock:
+            return await self._publish_held()
+
+    async def _publish_held(self) -> int:
         if not self.dest_available():
             return 0
         rows = await self.db.run(
@@ -875,11 +953,17 @@ class TransferService:
         for row in rows:
             src = Path(row["staging_path"])
             if not src.exists():
-                log.error("held_file_missing", extra={"tid": row["transfer_id"]})
-                continue
-            async with self._publish_lock:
-                res = await self._place(row, src, Path(self.cfg.dest_root), row["sha256"])
-            kind, path = res
+                # A crash after the move but before the row update: the recorded target holds the file.
+                target = row["publish_target"]
+                if target and os.path.isfile(target) and \
+                        await asyncio.to_thread(storage.sha256_file, Path(target)) == row["sha256"]:
+                    kind, path = S.DONE, target
+                else:
+                    log.error("held_file_missing", extra={"tid": row["transfer_id"]})
+                    continue
+            else:
+                async with self._publish_lock:
+                    kind, path = await self._place(row, src, Path(self.cfg.dest_root), row["sha256"])
 
             def _upd(conn, tid=row["transfer_id"], path=path, sha=row["sha256"], size=row["size"], kind=kind):
                 t = time.time()
@@ -892,8 +976,6 @@ class TransferService:
                 conn.execute("COMMIT")
 
             await self.db.run(_upd)
-            if kind == S.ALREADY:
-                self._unlink(str(src))
             count += 1
             log.info("held_published", extra={"tid": row["transfer_id"], "path": path})
         if count and self.notifier:
@@ -904,12 +986,15 @@ class TransferService:
         """Remove partial uploads with no progress for `expiry_seconds` (reliability principle 10)."""
         cutoff = time.time() - self.cfg.expiry_seconds
 
+        expired_names: list[str] = []
+
         def _e(conn):
             out = []
             conn.execute("BEGIN IMMEDIATE")
             try:
                 rows = conn.execute(
-                    "SELECT transfer_id, staging_path, state FROM uploads WHERE state IN (?, ?) AND last_progress_at < ?",
+                    "SELECT transfer_id, staging_path, state, name, diagnostic FROM uploads"
+                    " WHERE state IN (?, ?) AND last_progress_at < ?",
                     (S.UPLOADING, S.FAILED, cutoff),
                 ).fetchall()
                 for r in rows:
@@ -919,6 +1004,8 @@ class TransferService:
                     if r["state"] == S.UPLOADING:
                         self._set_state(conn, r["transfer_id"], S.EXPIRED, reason="No progress for 7 days.",
                                         finished_at=time.time())
+                        if not r["diagnostic"]:
+                            expired_names.append(r["name"])
                     else:
                         conn.execute("UPDATE uploads SET staging_path = NULL WHERE transfer_id = ?",
                                      (r["transfer_id"],))
@@ -937,6 +1024,9 @@ class TransferService:
             self._unlink(p)
         if paths:
             log.info("expired", extra={"count": len(paths)})
+        if expired_names and self.notifier:
+            what = expired_names[0] if len(expired_names) == 1 else f"{len(expired_names)} unfinished files"
+            self.notifier.failed(what, "Removed after 7 days without progress. Tap Retry in Drop on the phone.")
         return len(paths)
 
     async def held_count(self) -> int:

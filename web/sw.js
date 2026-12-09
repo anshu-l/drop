@@ -2,7 +2,7 @@
 import { recordShared, newId } from './js/outbox.js';
 import { noteFromShare } from './js/notes.js';
 
-const SHELL_VERSION = '1.0.0-6';
+const SHELL_VERSION = '1.0.0-7';
 const CACHE = `drop-shell-${SHELL_VERSION}`;
 const SHELL = [
   '/',
@@ -120,6 +120,9 @@ async function handleShare(event) {
   }
   // Keep this worker alive until the page has taken the files (or 60 s pass).
   event.waitUntil(waitTaken(shareId, 60000));
+  // A Drop window that is already running the upload engine takes the files at once; the window this
+  // share opens may be waiting for that engine to close (one engine per phone).
+  event.waitUntil(self.clients.matchAll({ type: 'window' }).then((cs) => cs.forEach((c) => c.postMessage({ type: 'shares-available' }))));
   return Response.redirect(`/?share=${shareId}`, 303);
 }
 

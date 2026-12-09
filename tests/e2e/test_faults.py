@@ -199,6 +199,8 @@ def test_disk_nearly_full_refused_up_front(tmp_path, small_disk):
     assert e.value.body["error"] == "disk_full"
     assert "space" in e.value.body["message"].lower()
     assert files_in(dest) == []
+    wait_for(lambda: any(e.get("event") == "notify" and "toobig.mov" in e.get("text", "")
+                         for e in srv.log_events()), timeout=5)  # also fails loudly on the Mac
     # A file that fits still works on the same disk.
     res = c.upload(GeneratedSource(5 * MiB, seed=2, name="fits.jpg"), chunk_size=MiB)
     assert res.state == "done" and Path(res.path).is_relative_to(dest)
@@ -315,6 +317,8 @@ def test_partial_upload_expires(tmp_path):
     c.create(src, tid, MiB)
     assert c.put_chunk(tid, 0, src.read(0, MiB)).status_code == 200
     wait_for(lambda: c.get(tid).json()["state"] == "expired", timeout=10)
+    wait_for(lambda: any(e.get("event") == "notify" and "abandoned.mp4" in e.get("text", "")
+                         for e in srv.log_events()), timeout=5)
     assert list((srv.dest / ".drop-staging").glob("*.part")) == [], "partial removed"
     r = c.put_chunk(tid, 1, src.read(MiB, MiB))
     assert r.status_code == 410
@@ -355,6 +359,12 @@ def test_same_file_shared_twice(server, client):
     Path(a.path).unlink()
     d = client.upload(BytesSource(data, "IMG_7777.jpg"), chunk_size=MiB)
     assert d.state == "done" and Path(d.path).read_bytes() == data
+    # If the Mac copy was edited in place (same size), it no longer counts, and nothing is overwritten.
+    with open(d.path, "r+b") as f:
+        f.write(b"edited!")
+    e = client.upload(BytesSource(data, "IMG_7777.jpg"), chunk_size=MiB)
+    assert e.state == "done" and e.path != d.path and Path(e.path).read_bytes() == data
+    assert Path(d.path).read_bytes()[:7] == b"edited!"
 
 
 def test_early_duplicate_hint(server, client):
@@ -476,4 +486,12 @@ def test_notifications_batch_and_failure(tmp_path):
         c.upload(BytesSource(os.urandom(100), f"n{i}.jpg"))
     wait_for(lambda: any(e.get("event") == "notify" and "3 files saved" in e.get("text", "")
                          for e in srv.log_events()), timeout=10)
+    # A failure is announced immediately: three whole-file mismatches make the Mac give up on a file.
+    data = os.urandom(1000)
+    c.create(BytesSource(data, "broken.bin"), "brokenfile01", 256 * 1024)
+    for _ in range(3):
+        c.put_chunk("brokenfile01", 0, data)
+        c.complete("brokenfile01", "0" * 64)
+    wait_for(lambda: any(e.get("event") == "notify" and "broken.bin" in e.get("text", "")
+                         and e.get("title") == "Drop: transfer failed" for e in srv.log_events()), timeout=5)
     srv.stop()

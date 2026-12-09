@@ -9,6 +9,9 @@ _Last updated: 2026-12-09_
 - M2 reliability core: chunked resumable protocol, durable outbox, all file states, staging/verify/publish,
   crash recovery, expiry, pairing, launchd install (with deployed copy, D-015), caffeinate, Wake Lock,
   free-space check, file-name rules, fault-injection suite.
+- Install round trip on this Mac with a test label (`com.drop.server.test`, temporary port/dirs):
+  launchd started the server, restarted it after `kill -9` (new pid, health OK), and `scripts/uninstall --purge`
+  removed everything. The real install (`com.drop.server`) is the owner's SETUP step.
 - Owner corrections applied: the SW records the share before redirecting (D-011); the fingerprint has no mtime (D-012).
 
 M0–M2 were built together (the protocol, outbox and recovery are tightly linked), so they land as one commit.
@@ -18,8 +21,19 @@ M0–M2 were built together (the protocol, outbox and recovery are tightly linke
   live speed/ETA, route pill (direct/relayed), slow-route banner.
 - Slow scenarios run: 4.2 GB upload (server peak 86 MB), 1 GB browser upload (JS heap flat).
 
-## In progress
-- M4 polish and M5 hardening, docs, review.
+- M4 (built alongside M2, all covered by tests): status/history UI with retry/cancel/clear, text and link
+  notes, Mac notifications, configurable destination and external drive, duplicate index plus early hint.
+- M5: security pass (loopback-only bind, input and size limits, hashed tokens and redaction, JSON-only pairing,
+  pip-audit: no known vulnerabilities in runtime dependencies), log rotation, install/uninstall,
+  docs, requirement map (`docs/requirements-map.md`), independent reviewer subagent; all confirmed findings
+  fixed (D-021).
+- Final test run: 10 JS unit tests; 105 pytest (server unit, e2e fault injection, Playwright) including the
+  slow 4.2 GB and 1 GB scenarios, all passing (`docs/test-reports/2026-12-09.md` has the default run).
+
+## Not verified here (needs the owner)
+- Real phone, share sheet, Chrome background behaviour, OPFS quota, Android file dates.
+- Real Tailscale path, route direct/relayed, campus Wi-Fi vs hotspot speeds (the 70% target on the real path).
+- The real `com.drop.server` install and `tailscale serve` (Tailscale isn't installed on the build Mac).
 
 ## Blocked / needs the owner
 - Everything in `OWNER_CHECKLIST.md` (real phone, Tailscale, campus Wi-Fi).

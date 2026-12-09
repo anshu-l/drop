@@ -30,7 +30,8 @@ mkdir -p "$LOG_DIR" "$HOME/Library/LaunchAgents"
 echo "==> Login agent ($LABEL)"
 ENV_XML=""
 for v in $(env | grep -o '^DROP_[A-Z_]*' | grep -v DROP_LAUNCHD_LABEL || true); do
-  ENV_XML="$ENV_XML    <key>$v</key><string>${!v}</string>"$'\n'
+  val="$(printf '%s' "${!v}" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')"
+  ENV_XML="$ENV_XML    <key>$v</key><string>$val</string>"$'\n'
 done
 cat > "$PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

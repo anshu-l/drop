@@ -18,6 +18,7 @@ export function newRecord(fields, now = Date.now()) {
     type: fields.type || '',
     lastModified: fields.lastModified ?? null,
     fingerprint: fields.fingerprint || null,
+    sha256: null, // whole-file SHA-256 computed by the phone, checked against the Mac's answer
     state: S.QUEUED,
     reason: null,
     nextStep: null,

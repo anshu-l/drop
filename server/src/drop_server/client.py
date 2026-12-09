@@ -303,7 +303,7 @@ class DropClient:
             if res.state == "failed":
                 raise Permanent(200, body)
             return res
-        if r.status_code == 409:
+        if r.status_code == 409 and body.get("error") in ("hash_mismatch", "missing_chunks", "not_uploading"):
             raise _Restart(body.get("error", "conflict"))
         raise Permanent(r.status_code, body)
 

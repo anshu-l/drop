@@ -59,6 +59,12 @@ def test_wrong_pair_code_and_burn(server):
     assert "No pairing code is active" in r.json()["message"]
 
 
+def test_pair_requires_json(server):
+    # A form POST (what any web page can send without CORS) is refused before any code is checked.
+    r = httpx.post(server.url + "/api/v1/pair", data={"code": "123456"})
+    assert r.status_code == 415
+
+
 def test_pair_code_single_use(server):
     code = server.pair_code()
     r = httpx.post(server.url + "/api/v1/pair", json={"code": code, "device_name": "phone"})
@@ -105,6 +111,31 @@ def test_whole_file_mismatch_resets(server, client):
     # A normal retry with the same transfer ID then succeeds.
     res = client.upload(src, transfer_id="mismatch0001", chunk_size=256 * 1024)
     assert res.state == "done" and Path(res.path).read_bytes() == data
+
+
+def test_failed_file_is_never_reported_as_success(server, client):
+    """After repeated whole-file mismatches the Mac gives up; every later answer must say failed (never 200)."""
+    data = os.urandom(300_000)
+    src = BytesSource(data, "f.bin")
+    tid = "failedfile01"
+    client.create(src, tid, 256 * 1024)
+    for attempt in range(3):
+        for i in range(2):
+            assert client.put_chunk(tid, i, data[i * 256 * 1024:(i + 1) * 256 * 1024]).status_code == 200
+        r = client.complete(tid, "0" * 64)
+    assert r.status_code == 409 and r.json()["error"] == "failed", r.text
+    again = client.complete(tid, "0" * 64)
+    assert again.status_code == 409 and again.json()["error"] == "failed"
+    assert files_in(server.dest) == []
+
+
+def test_complete_with_different_hash_after_done_is_refused(server, client):
+    data = os.urandom(200_000)
+    res = client.upload(BytesSource(data, "d.bin"), transfer_id="donefile0001")
+    assert res.state == "done"
+    assert client.complete("donefile0001", res.sha256).status_code == 200  # idempotent repeat
+    r = client.complete("donefile0001", "1" * 64)
+    assert r.status_code == 409 and r.json()["error"] == "sha_conflict"
 
 
 def test_cancel_removes_partial(server, client):

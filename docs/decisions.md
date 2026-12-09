@@ -125,8 +125,8 @@ A retried failed upload keeps its verified chunks; an expired one starts again.
 
 ## D-014 Chunk size and parallelism defaults
 8 MiB chunks, 4 in flight, chosen from `scripts/bench` (docs/benchmarks/2026-12-09-loopback.md): best
-combination on loopback, and the browser engine reaches 76–79% of a plain upload on an emulated 20 MB/s
-link and ~98% on a relayed-like 4 MB/s link. The flush (7 ms per 8 MiB) is far from limiting. The server
+combination on loopback, and the browser engine reaches 70–79% of a plain upload on an emulated 20 MB/s
+link (three runs) and ~98% on a relayed-like 4 MB/s link. The flush (7 ms per 8 MiB) is far from limiting. The server
 sends the tuning to the phone in `/status`, so it can be changed without an app update (`chunk_size`,
 `parallel` in `config.toml`). Phone memory use is bounded by about parallel × chunk size (~32 MB).
 
@@ -160,3 +160,32 @@ the same outbox twice. The second instance waits and takes over if the first clo
 Playwright drives the installed Google Chrome (`channel="chrome"`), so no browser download is needed.
 Mobile emulation uses a Galaxy S23-like profile. Network failures are simulated with a TCP fault proxy
 (protocol tests) and with Chrome DevTools network emulation and server kills (browser tests).
+
+## D-021 Fixes from the independent review (2026-12-09)
+A reviewer subagent read the code against the PRD with fresh context. Confirmed findings and what changed:
+1. **Critical:** `complete` answered `200 {state: failed}` for a file the Mac gave up on, and the phone treated
+   any 200 that wasn't "already" as done, which released its copy. Now the server answers 409 `failed`,
+   and the phone accepts only `done`/`already_on_mac` and checks the Mac's SHA-256 against its own
+   (tests: `test_failed_file_is_never_reported_as_success`, `test_complete_with_different_hash_after_done_is_refused`).
+2. `complete` on a finished upload now refuses a different whole-file hash (409 `sha_conflict`). The phone
+   then starts again under a new transfer ID. This guards against two different files that share name,
+   size, first and last MiB being joined by fingerprint adoption.
+3. A chunk still in flight during cancel, expiry or a discard-failure could re-create the staging file. It
+   is now deleted when its commit is refused (this was the flaky `test_cancel_deletes_partial_on_mac`).
+4. "Already on the Mac under the same name" now deletes the redundant staging copy.
+5. Drop open twice: the window that waits for the engine shows "Drop is open in another window", and the
+   service worker tells the engine window about new shares, so it takes them. A fresh share whose file
+   isn't handed over yet waits up to 65 s before it is called needs re-share
+   (test: `test_share_into_second_window_is_sent_by_the_window_holding_the_engine`).
+6. Fail loudly: Mac notifications are now also sent for an up-front disk-full refusal and for expiry.
+   Failures only the phone can see (needs re-share) are shown on the phone.
+7. Free space now counts the bytes other unfinished uploads still need, and a cross-drive publish checks
+   the destination drive first. If that drive is full, the file is failed with a plain reason, never "done".
+8. `publish_held` runs one at a time, and a crash between moving a held file and updating its row is
+   recovered from the recorded target.
+9. Cancelling while the Mac is already verifying says the file will still appear on the Mac.
+10. The duplicate check re-hashes the earlier delivered file, so a Mac copy edited in place no longer counts.
+11. `/pair` accepts JSON only (blocks guessing from web pages in the Mac's browser); `scripts/unpair`
+    restarts the agent so cached tokens stop working at once; the bench reads the token from `DROP_TOKEN`;
+    plist values are XML-escaped.
+12. Start-up OPFS clean-up no longer races with copies of brand-new shares.

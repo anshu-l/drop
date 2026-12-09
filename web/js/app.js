@@ -12,6 +12,7 @@ const APP_VERSION = '1.0.0';
 const SLOW_ABS = 3 * 1024 * 1024; // below 3 MB/s on a relayed route counts as slow
 
 let token = null;
+let otherWindow = false; // another Drop window holds the upload engine
 const api = new Api(async () => token);
 const engine = new Engine(api);
 window.drop = { engine, api }; // handy for diagnostics and browser tests
@@ -111,6 +112,7 @@ function banners() {
   const out = [];
   const active = engine.activeCount();
   if (state.shareError) out.push({ id: 'share-error', level: 'bad', title: 'A share could not be read.', text: `${state.shareError}. Try sharing again, or use Choose files.` });
+  if (otherWindow) out.push({ id: 'other-window', level: 'warn', title: 'Drop is open in another window.', text: 'That window is sending your files, including new shares. Close it to use this one; this window takes over automatically.' });
   if (!state.paired) out.push({ id: 'pair', level: 'warn', title: 'Pair this phone with your Mac to start sending.', text: 'Your shared files are kept in the outbox until then.' });
   if (state.problem) {
     out.push({ id: 'offline', level: 'bad', title: state.problem.message, text: `${state.problem.nextStep}${active ? ` ${active} file(s) waiting in the outbox.` : ''}` });
@@ -181,8 +183,14 @@ async function main() {
     renderAll();
   };
   if (navigator.locks) {
-    // One engine per phone, even if Drop is open twice (tab + installed app).
-    navigator.locks.request('drop-engine', () => new Promise(() => { startEngine(); }));
+    // One engine per phone, even if Drop is open twice (tab + installed app). If another window has it,
+    // say so: that window sends the files (the service worker tells it about new shares).
+    const held = await navigator.locks.query().then((q) => q.held.some((l) => l.name === 'drop-engine')).catch(() => false);
+    if (held) { otherWindow = true; renderBanners($('banners'), banners()); }
+    navigator.locks.request('drop-engine', () => new Promise(() => {
+      otherWindow = false;
+      startEngine();
+    }));
   } else {
     await startEngine();
   }

@@ -2,3 +2,7 @@
 # Remove every paired phone (each must pair again with scripts/pair).
 source "$(dirname "$0")/_common.sh"
 drop_py unpair
+# Restart the login agent (if installed) so cached tokens stop working immediately.
+if launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
+  launchctl kickstart -k "gui/$(id -u)/$LABEL" && echo "Restarted Drop: old tokens no longer work."
+fi

@@ -43,7 +43,7 @@ Design decisions: [docs/decisions.md](docs/decisions.md). Requirements: [docs/PR
 | failed | Permanent problem (e.g. Mac disk full), shown with the reason and Retry |
 | expired | The Mac removed the unfinished upload after 7 days without progress; Retry sends it again |
 | needs re-share | The phone can no longer read the file; share it again (it resumes) |
-| cancelled | You cancelled it; the Mac deleted the partial upload |
+| cancelled | You cancelled it; the Mac deletes the partial upload (if the Mac was already saving the finished file, it says so and the file appears on the Mac) |
 
 Only **done** and **already on Mac** mean the file is safe on the Mac.
 
@@ -96,7 +96,7 @@ original date (check with Diagnostics → File date check). In that case the dat
 | `scripts/unpair` | Remove all paired phones |
 | `scripts/status` | Is it running, plus recent transfers |
 | `scripts/doctor` | Check Python, server, launchd, Tailscale, MagicDNS/HTTPS, serve, Funnel off, phone route; prints fixes |
-| `scripts/bench` | Speed benchmark (see docs/benchmarks) |
+| `scripts/bench` | Speed benchmark (see docs/benchmarks). Against the real path: `DROP_TOKEN=… scripts/bench --url https://<mac>.ts.net` |
 | `scripts/test` | Run every automated test and write a report to docs/test-reports |
 | `scripts/uninstall [--purge]` | Remove the login item and serve mapping (`--purge`: also Drop's state). Received files are never deleted. |
 
@@ -136,7 +136,7 @@ All requests except `health` and `pair` need `Authorization: Bearer <device toke
 | `GET /status` | Tuning, destination and free space, Tailscale route (direct/relayed), stats |
 | `POST /uploads {transfer_id, name, size, mtime, mime, fingerprint, chunk_size, retry?}` | Open or resume. Idempotent. Returns state, chunk size and the chunk ranges already held. An unknown ID with the fingerprint of an unfinished upload returns that upload's ID (re-share). 507 if the disk is too full. |
 | `PUT /uploads/{id}/chunks/{i}` + `X-Chunk-SHA256` | One chunk, raw bytes. 422 if the checksum fails (re-send just this chunk); a duplicate is a no-op. |
-| `POST /uploads/{id}/complete {sha256}` | Verify the whole file and publish → `done` / `already_on_mac` (or `verifying`, then poll). 409 `hash_mismatch` resets the file. |
+| `POST /uploads/{id}/complete {sha256}` | Verify the whole file and publish → 200 `done` / `already_on_mac` (or `verifying`, then poll). 409 `hash_mismatch` resets the file; 409 `failed` if the Mac gave up on it (never a 200); 409 `sha_conflict` if a different whole-file hash was already recorded for this ID. |
 | `GET /uploads/{id}`, `POST /uploads/query {transfer_ids}` | Status |
 | `DELETE /uploads/{id}` | Cancel (deletes the partial upload) |
 | `POST /diag/sink` | Baseline speed test (body read and discarded) |
@@ -148,6 +148,11 @@ All requests except `health` and `pair` need `Authorization: Bearer <device toke
   real disk images), `tests/browser/` (Playwright + Chrome), `docs/`.
 - Run the server from the repo: `uv run --project server python -m drop_server serve` (env `DROP_*`
   overrides any setting, e.g. `DROP_PORT=9000 DROP_DEST_ROOT=/tmp/x`).
+- Without Tailscale (development only): serve HTTPS locally with a self-signed certificate:
+  `openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=localhost -keyout /tmp/k.pem -out /tmp/c.pem`
+  then `uv run --project server python -m drop_server serve --ssl-cert /tmp/c.pem --ssl-key /tmp/k.pem`
+  (tested by `tests/e2e/test_faults.py::test_https_self_signed_smoke`). A phone won't install the PWA from a
+  self-signed origin, which is why the real setup uses `tailscale serve`.
 - Tests: `scripts/test` (≈2 minutes), or `scripts/test --all` to include the 4 GB and 1 GB memory scenarios.
 - Security notes: the server binds to `127.0.0.1` only and refuses any other bind address. Exposure is
   `tailscale serve` only (doctor fails if Funnel is on). Tokens are stored hashed and never logged. File

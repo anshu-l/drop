@@ -8,7 +8,7 @@ Parts:
      network conditions (Chrome DevTools throttling), i.e. the 70% target on a Tailscale-like path.
 
 Results are written to docs/benchmarks/<date>-<label>.md. Against the real path, run on the Mac:
-  scripts/bench --url https://<mac>.ts.net --token <token> --label campus-wifi
+  DROP_TOKEN=<token> scripts/bench --url https://<mac>.ts.net --label campus-wifi
 (the token is the one stored by a paired phone; easier: use the phone's Diagnostics -> Speed test).
 """
 
@@ -191,7 +191,9 @@ def browser_bench(url: str, token: str, size_mb: int, profiles: list[dict], comb
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="scripts/bench")
     ap.add_argument("--url", help="Drop server URL (default: start a temporary local server)")
-    ap.add_argument("--token", help="device token (with --url)")
+    ap.add_argument("--token", default=os.environ.get("DROP_TOKEN"),
+                    help="device token (with --url); prefer the DROP_TOKEN environment variable, which stays out of "
+                         "`ps` and shell history")
     ap.add_argument("--label", default=None, help="network/route label for the report, e.g. campus-wifi-relayed")
     ap.add_argument("--size-mb", type=int, default=256)
     ap.add_argument("--chunks", default="2,4,8,16,32")

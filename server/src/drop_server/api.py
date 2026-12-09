@@ -48,9 +48,18 @@ def client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
 
 
-async def read_json(request: Request) -> dict:
+def content_length(request: Request) -> int | None:
     cl = request.headers.get("content-length")
-    if cl and int(cl) > MAX_JSON:
+    if cl is None:
+        return None
+    if not cl.isdigit():
+        raise TransferError(400, "bad_request", "Bad Content-Length.", "")
+    return int(cl)
+
+
+async def read_json(request: Request) -> dict:
+    cl = content_length(request)
+    if cl and cl > MAX_JSON:
         raise TransferError(413, "too_large", "Request too large.", "")
     body = b""
     async for piece in request.stream():
@@ -102,6 +111,10 @@ class App:
 
     async def pair(self, request: Request):
         try:
+            # JSON only: a web page elsewhere can't send a JSON POST to this origin without a CORS preflight,
+            # so pages open in the Mac's browser can't guess codes against loopback.
+            if not request.headers.get("content-type", "").startswith("application/json"):
+                raise TransferError(415, "json_required", "Send JSON.", "")
             data = await read_json(request)
             try:
                 dev, token = await self.db.run(auth.redeem_pair_code, str(data.get("code", "")),
@@ -175,8 +188,8 @@ class App:
                 idx = int(request.path_params["idx"])
             except ValueError:
                 raise TransferError(400, "bad_chunk_index", "Bad chunk index.", "")
-            cl = request.headers.get("content-length")
-            if cl is not None and int(cl) > self.cfg.max_chunk_size:
+            cl = content_length(request)
+            if cl is not None and cl > self.cfg.max_chunk_size:
                 raise TransferError(413, "too_large", "Chunk too large.", "")
             res = await self.svc.put_chunk(tid, idx, request.headers.get("x-chunk-sha256", ""), request.stream())
             return JSONResponse(res)

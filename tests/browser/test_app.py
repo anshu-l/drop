@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import App
 from harness import ServerProc, files_in, sha256_path
 
 pytestmark = pytest.mark.browser
@@ -40,6 +41,26 @@ def test_share_target_records_and_uploads(app, tmp_path):
     assert app.page.evaluate("import('/js/opfs.js').then(m => m.list())") == []
 
 
+def test_share_into_second_window_is_sent_by_the_window_holding_the_engine(app, tmp_path):
+    """Drop open twice: the share lands in the waiting window; the window that runs the engine sends it."""
+    app.open_paired()
+    second = App(app.page.context.new_page(), app.server)
+    second.page.goto(app.url + "/")
+    second.page.wait_for_selector('[data-banner="other-window"]', timeout=10000)
+    f = make_file(tmp_path / "in" / "second-window.jpg", 400_000, 7)
+    second.share([f])
+    second.page.wait_for_selector('[data-banner="other-window"]', timeout=10000)  # still waiting
+    items = app.wait_states(["done"], count=1, timeout=30000)
+    assert items[0]["name"] == "second-window.jpg"
+    out = {p.name: p for p in files_in(app.server.dest)}
+    assert sha256_path(out["second-window.jpg"]) == sha256_path(f)
+    # The first window closes: the second takes over the engine and drops the banner.
+    app.page.close()
+    second.page.wait_for_selector('[data-banner="other-window"]', state="detached", timeout=10000)
+    assert second.wait_states(["done"], count=1)
+    assert not second.errors, second.errors
+
+
 def test_share_record_written_by_service_worker_before_page(app, tmp_path):
     """The SW writes the outbox record before redirecting, so a share survives the page never loading."""
     app.open_paired()
@@ -51,9 +72,12 @@ def test_share_record_written_by_service_worker_before_page(app, tmp_path):
         pass
     app.page.unroute("**/?share=*")
     app.page.goto(app.url + "/")
-    # Record exists; the SW may still hold the file (then it uploads) or not (then needs re-share). Never forgotten.
-    items = app.wait_states(["done", "needs_reshare"], count=1, timeout=20000)
+    # Record exists; the SW may still hold the file (then it uploads), or the file is gone: then the item waits
+    # for the hand-over (paused, up to 65 s) and becomes needs re-share. Never forgotten.
+    items = app.wait_states(["done", "needs_reshare", "paused"], count=1, timeout=20000)
     assert items[0]["name"] == "lost.bin"
+    if items[0]["state"] == "paused":
+        assert "Waiting for the shared file" in items[0]["reason"]
 
 
 def test_shared_text_becomes_note(app):

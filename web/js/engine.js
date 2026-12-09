@@ -51,6 +51,8 @@ function rangesToSet(ranges) {
   return s;
 }
 
+const SHARE_HANDOFF_MS = 65000; // the service worker holds shared files for up to 60 s
+
 export class Engine extends EventTarget {
   constructor(api, { fileConcurrency = 3 } = {}) {
     super();
@@ -118,6 +120,17 @@ export class Engine extends EventTarget {
     for (const r of await outbox.allRecords()) this.records.set(r.id, r);
     await this.takeShares();
     await this.housekeeping();
+    if (navigator.serviceWorker) {
+      navigator.serviceWorker.addEventListener('message', (ev) => {
+        if (!ev.data || ev.data.type !== 'shares-available') return;
+        // Usually the share navigates *this* window, which then unloads and the new page takes the files.
+        // Only a window that is still here a moment later (Drop open twice) takes them itself.
+        setTimeout(() => {
+          if (!this.unloading) this.takeShares().then(() => this.kick(0, true));
+        }, 2500);
+      });
+    }
+    window.addEventListener('pagehide', () => { this.unloading = true; });
     window.addEventListener('online', () => this.kick(0, true));
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') { this.kick(0, true); this.updateWakeLock(); }
@@ -168,7 +181,12 @@ export class Engine extends EventTarget {
         await this.patch(r.id, { copy: 'skipped', opfsName: null });
       }
     }
-    for (const name of await opfs.list()) if (!keepCopies.has(name)) await opfs.remove(name);
+    // Copies started while this ran (new shares) are named after their record and tracked in this.copies.
+    for (const name of await opfs.list()) {
+      const live = this.records.get(name);
+      const inUse = this.copies.has(name) || (live && live.opfsName && !RELEASE_COPY_STATES.has(live.state));
+      if (!keepCopies.has(name) && !inUse) await opfs.remove(name);
+    }
   }
 
   // ------------------------------------------------------------------ adding work
@@ -297,7 +315,13 @@ export class Engine extends EventTarget {
   async uploadOne(id, signal) {
     let rec = this.records.get(id);
     if (!navigator.onLine) throw new DropError(KIND.TEMPORARY, 'This phone is offline.', 'Turn on Wi-Fi or mobile data. Your files wait in the outbox.', { network: true, diagnosis: 'phone_offline' });
-    const src = await this.sourceFor(rec);
+    let src = await this.sourceFor(rec);
+    if (!src && rec.origin === 'share' && Date.now() - rec.createdAt < SHARE_HANDOFF_MS) {
+      // A fresh share whose file the service worker may still be holding: ask again before giving up.
+      await this.takeShares();
+      src = await this.sourceFor(this.records.get(id));
+      if (!src) throw new DropError(KIND.TEMPORARY, 'Waiting for the shared file…', 'Nothing to do.');
+    }
     if (!src) return this.resolveWithoutSource(rec, signal);
 
     if (!rec.fingerprint && rec.kind === 'file') {
@@ -377,7 +401,7 @@ export class Engine extends EventTarget {
     await Promise.all([...inflight]);
     if (firstErr) throw firstErr;
     const sha = hasher.hex();
-    await this.move(id, S.VERIFYING, { bytesConfirmed: rec.size });
+    rec = await this.move(id, S.VERIFYING, { bytesConfirmed: rec.size, sha256: sha });
     let out = await this.api.complete(rec.transferId, sha, { signal });
     if (out.state === 'verifying') out = await this.poll(rec.transferId, signal);
     if (out.state === 'uploading') throw new DropError(KIND.RESTART, 'The Mac asked for parts again.', '');
@@ -432,6 +456,17 @@ export class Engine extends EventTarget {
   }
 
   async finish(id, info) {
+    // Only an explicit success from the Mac, for the content this phone hashed, may mark a file safe:
+    // anything else must never release the phone's copy.
+    if (info.state === 'failed') throw new DropError(KIND.PERMANENT, info.reason || 'The Mac could not save this file.', 'Tap Retry.');
+    if (info.state === 'expired') throw new DropError(KIND.EXPIRED, 'The Mac removed this partial upload.', 'Tap Retry.');
+    if (info.state !== 'done' && info.state !== 'already_on_mac') {
+      throw new DropError(KIND.TEMPORARY, 'The Mac has not confirmed this file yet.', 'Drop checks again on its own.');
+    }
+    const mine = this.records.get(id)?.sha256;
+    if (mine && info.sha256 && info.sha256 !== mine) {
+      throw new DropError(KIND.RESTART, 'The Mac holds a different file under this transfer.', 'Drop sends the file again.', { newTransfer: true });
+    }
     const state = info.state === 'already_on_mac' ? S.ALREADY : S.DONE;
     await this.move(id, state, {
       path: info.path || null,
@@ -465,6 +500,10 @@ export class Engine extends EventTarget {
         await this.move(id, S.FAILED, { reason: message, nextStep: nextStep || 'Tap Retry.' });
         return;
       case KIND.RESTART: {
+        if (err.newTransfer) {
+          // Start over under a fresh transfer ID (never adopt by fingerprint again for this item).
+          await this.patch(id, { transferId: outbox.newId(), sha256: null });
+        }
         const restarts = (rec.restarts || 0) + 1;
         if (restarts > MAX_RESTARTS) {
           await this.move(id, S.FAILED, { reason: 'The Mac kept rejecting this file during verification.', nextStep: 'Tap Retry, or share the file again.', restarts });
@@ -516,6 +555,9 @@ export class Engine extends EventTarget {
       if (out && (out.state === 'done' || out.state === 'already_on_mac')) {
         // Too late: the Mac had already saved it. Say so rather than pretending it was cancelled.
         await outbox.update(rec.id, (r) => ({ ...r, cancelPending: false, reason: 'Cancelled, but the Mac had already saved this file.', path: out.path || null }));
+      } else if (out && out.state === 'verifying') {
+        // The Mac had every piece and was already checking the file; it finishes saving it.
+        await outbox.update(rec.id, (r) => ({ ...r, cancelPending: false, reason: 'Cancelled too late: the Mac was already saving this file, so it will appear on the Mac.' }));
       } else {
         await outbox.update(rec.id, (r) => ({ ...r, cancelPending: false }));
       }
