@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+# Local state (never commit)
+*.db
+*.db-wal
+*.db-shm
+.drop-staging/
+/tmp/
+# Original PRD export lives at docs/PRD.pdf
+/Drop*.pdf
+.DS_Store

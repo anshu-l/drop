@@ -1,0 +1,142 @@
+"""`scripts/doctor`: check the whole setup and print a fix for every problem."""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+from . import storage, tailscale
+from .config import load_config
+
+LABEL = os.environ.get("DROP_LAUNCHD_LABEL", "com.drop.server")
+OK, WARN, FAIL = "ok", "warn", "FAIL"
+
+
+class Report:
+    def __init__(self):
+        self.rows = []
+
+    def add(self, status, what, detail="", fix=""):
+        self.rows.append((status, what, detail, fix))
+
+    def print(self):
+        icon = {OK: "✔", WARN: "!", FAIL: "✘"}
+        for status, what, detail, fix in self.rows:
+            print(f" {icon[status]} {what}{': ' + detail if detail else ''}")
+            if fix and status != OK:
+                for line in fix.splitlines():
+                    print(f"     → {line}")
+        fails = sum(1 for r in self.rows if r[0] == FAIL)
+        warns = sum(1 for r in self.rows if r[0] == WARN)
+        print()
+        print(f"{fails} problem(s), {warns} warning(s)." if fails or warns else "Everything looks good.")
+        return 1 if fails else 0
+
+
+def check(rep: Report) -> None:
+    cfg = load_config()
+    # Python and uv
+    rep.add(OK if sys.version_info >= (3, 12) else FAIL, "Python", platform.python_version(),
+            "Run: uv python install 3.13 && scripts/install")
+    rep.add(OK if shutil.which("uv") else WARN, "uv", shutil.which("uv") or "not on PATH",
+            "Install uv: curl -LsSf https://astral.sh/uv/install.sh | sh")
+    # Server
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{cfg.port}/api/v1/health", timeout=3) as r:
+            h = json.load(r)
+        rep.add(OK, "Drop server", f"running on 127.0.0.1:{cfg.port} (v{h.get('version')})")
+    except Exception as e:
+        rep.add(FAIL, "Drop server", f"not answering on 127.0.0.1:{cfg.port} ({e.__class__.__name__})",
+                "Start it: scripts/start   (logs: ~/Library/Logs/Drop/drop.log)")
+    plist = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+    if plist.exists():
+        out = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{LABEL}"], capture_output=True, text=True)
+        rep.add(OK if out.returncode == 0 else WARN, "Start at login (launchd)",
+                "loaded" if out.returncode == 0 else "installed but not loaded", "Run: scripts/start")
+    else:
+        rep.add(WARN, "Start at login (launchd)", "not installed", "Run: scripts/install")
+    # Disk
+    root = Path(cfg.dest_root)
+    vol = cfg.effective_dest_volume()
+    if vol and not storage.is_mount_available(vol):
+        rep.add(WARN, "Destination drive", f"{vol} is not connected",
+                f"Files go to {cfg.fallback_root}" if cfg.missing_drive == "fallback" else
+                "Files are held on the internal disk until it is connected")
+    else:
+        free = storage.free_bytes(root)
+        rep.add(OK if free > 5 * 1024 ** 3 else WARN, "Destination", f"{root} ({free / 1024 ** 3:.1f} GB free)",
+                "Free up space or set dest_root to an external drive in ~/Library/Application Support/Drop/config.toml")
+    # Tailscale
+    cli = tailscale.find_cli()
+    if not cli:
+        rep.add(FAIL, "Tailscale", "not installed",
+                "Install Tailscale for macOS (https://tailscale.com/download/mac) and sign in. See SETUP.md step 1.")
+        return
+    rep.add(OK, "Tailscale CLI", cli)
+    st = tailscale.run_json(["status", "--json"])
+    info = tailscale.self_info(st)
+    if not st or info.get("backend_state") != "Running":
+        rep.add(FAIL, "Tailscale", f"state {info.get('backend_state') or 'unknown'}",
+                "Open the Tailscale app on the Mac and sign in / connect.")
+        return
+    rep.add(OK, "Tailscale", "connected")
+    dns = info.get("dns_name")
+    if not dns:
+        rep.add(FAIL, "MagicDNS name", "missing", "Enable MagicDNS in the Tailscale admin console (DNS page).")
+    else:
+        rep.add(OK, "MagicDNS name", dns)
+    if not info.get("cert_domains"):
+        rep.add(FAIL, "HTTPS certificates", "not enabled for this tailnet",
+                "Admin console → DNS → enable HTTPS Certificates. Then run scripts/install again.")
+    else:
+        rep.add(OK, "HTTPS certificates", "enabled")
+    serve = tailscale.run_json(["serve", "status", "--json"])
+    summary = tailscale.serve_summary(serve, cfg.port)
+    if summary["funnel"]:
+        rep.add(FAIL, "Funnel (public internet)", "ON — Drop must never be public",
+                f"Turn it off now: {cli} funnel reset")
+    else:
+        rep.add(OK, "Funnel (public internet)", "off")
+    if summary["published"]:
+        rep.add(OK, "tailscale serve", f"https://{dns}/ → 127.0.0.1:{cfg.port}")
+    else:
+        rep.add(FAIL, "tailscale serve", "Drop is not published inside the tailnet",
+                f"Run: {cli} serve --bg --https=443 http://127.0.0.1:{cfg.port}")
+    phones = [p for p in (st.get("Peer") or {}).values() if (p.get("OS") or "").lower() == "android"]
+    if not phones:
+        rep.add(WARN, "Phone in tailnet", "no Android device found",
+                "Install Tailscale on the phone and sign in with the same account.")
+    else:
+        for p in phones:
+            route = "direct" if p.get("CurAddr") else f"relayed via {p.get('Relay') or '?'}"
+            online = "online" if p.get("Online") else "offline"
+            rep.add(OK if p.get("Online") else WARN, f"Phone {p.get('HostName')}", f"{online}, {route}",
+                    "Open Tailscale on the phone and switch it on.")
+    if dns:
+        try:
+            with urllib.request.urlopen(f"https://{dns}/api/v1/health", timeout=6) as r:
+                json.load(r)
+            rep.add(OK, "HTTPS end to end", f"https://{dns}/ answers")
+        except Exception as e:
+            rep.add(WARN, "HTTPS end to end", f"https://{dns}/ did not answer from the Mac ({e.__class__.__name__})",
+                    "Usually fine (a Mac can't always reach its own serve address); test from the phone.")
+
+
+def main() -> int:
+    print("Drop doctor\n")
+    rep = Report()
+    try:
+        check(rep)
+    except Exception as e:  # never crash the doctor
+        rep.add(FAIL, "doctor", f"unexpected error: {e}")
+    return rep.print()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

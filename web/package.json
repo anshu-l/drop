@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Drop PWA. No build step and no dependencies; this file only tells `node --test` to treat .js files as ES modules."
+}

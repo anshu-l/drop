@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# One-command install: Python (via uv), dependencies, config, launchd login agent, tailscale serve.
+#   scripts/install              # normal install
+#   scripts/install --no-serve   # skip `tailscale serve` (e.g. Tailscale not set up yet)
+source "$(dirname "$0")/_common.sh"
+NO_SERVE=0
+for a in "$@"; do [ "$a" = "--no-serve" ] && NO_SERVE=1; done
+
+echo "==> Python 3.13 (uv-managed)"
+"$UV" python install 3.13 >/dev/null
+# The login agent runs a deployed copy outside the repo: macOS blocks background processes from reading
+# ~/Desktop, ~/Documents and ~/Downloads (privacy protection), where this repo may live. See decisions D-015.
+DATA_DIR="${DROP_DATA_DIR:-$HOME/Library/Application Support/Drop}"
+APP_DIR="$DATA_DIR/app"
+echo "==> Deploying the server to $APP_DIR"
+mkdir -p "$APP_DIR"
+UV_PROJECT_ENVIRONMENT="$APP_DIR/venv" "$UV" sync --project "$SERVER_DIR" --no-dev --no-editable --frozen --quiet 2>/dev/null \
+  || UV_PROJECT_ENVIRONMENT="$APP_DIR/venv" "$UV" sync --project "$SERVER_DIR" --no-dev --no-editable --quiet
+rm -rf "$APP_DIR/web.new" && cp -R "$DROP_ROOT/web" "$APP_DIR/web.new" && rm -rf "$APP_DIR/web" && mv "$APP_DIR/web.new" "$APP_DIR/web"
+rm -rf "$APP_DIR/web/tests"
+PY="$APP_DIR/venv/bin/python"
+export DROP_WEB_DIR="$APP_DIR/web"
+
+echo "==> Config"
+"$PY" -m drop_server init-config
+PORT="$("$PY" -c 'from drop_server.config import load_config; print(load_config().port)')"
+LOG_DIR="$("$PY" -c 'from drop_server.config import load_config; print(load_config().log_dir)')"
+mkdir -p "$LOG_DIR" "$HOME/Library/LaunchAgents"
+
+echo "==> Login agent ($LABEL)"
+ENV_XML=""
+for v in $(env | grep -o '^DROP_[A-Z_]*' | grep -v DROP_LAUNCHD_LABEL || true); do
+  ENV_XML="$ENV_XML    <key>$v</key><string>${!v}</string>"$'\n'
+done
+cat > "$PLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$PY</string><string>-m</string><string>drop_server</string><string>serve</string><string>--quiet</string>
+  </array>
+  <key>WorkingDirectory</key><string>$DATA_DIR</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>5</integer>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>LowPriorityIO</key><false/>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin</string>
+$ENV_XML  </dict>
+  <key>StandardOutPath</key><string>$LOG_DIR/launchd.out.log</string>
+  <key>StandardErrorPath</key><string>$LOG_DIR/launchd.err.log</string>
+</dict>
+</plist>
+PLIST
+launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+launchctl bootstrap "gui/$(id -u)" "$PLIST"
+for i in $(seq 1 50); do
+  if curl -fsS "http://127.0.0.1:$PORT/api/v1/health" >/dev/null 2>&1; then break; fi
+  sleep 0.2
+done
+if curl -fsS "http://127.0.0.1:$PORT/api/v1/health" >/dev/null 2>&1; then
+  echo "    Drop is running on 127.0.0.1:$PORT and starts at every login."
+else
+  echo "    Drop did not start. See $LOG_DIR/launchd.err.log" >&2
+  exit 1
+fi
+
+if [ "$NO_SERVE" = 0 ]; then
+  echo "==> tailscale serve (tailnet-only HTTPS)"
+  TS="$("$PY" -c 'from drop_server.tailscale import find_cli; print(find_cli() or "")')"
+  if [ -z "$TS" ]; then
+    echo "    Tailscale is not installed yet. Follow SETUP.md step 1, then run scripts/install again."
+  elif ! "$TS" status >/dev/null 2>&1; then
+    echo "    Tailscale is not connected. Open the Tailscale app, sign in, then run scripts/install again."
+  else
+    "$TS" serve --bg --https=443 "http://127.0.0.1:$PORT" >/dev/null
+    NAME="$("$TS" status --json | "$PY" -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')"
+    echo "    Published inside your tailnet only: https://$NAME/  (never Funnel)"
+  fi
+fi
+echo
+echo "After updating the code (git pull), run scripts/install again to redeploy."
+echo "Next: run scripts/doctor, then scripts/pair and follow SETUP.md to install Drop on the phone."

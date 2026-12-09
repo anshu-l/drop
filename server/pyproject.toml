@@ -1,0 +1,28 @@
+[project]
+name = "drop-server"
+version = "1.0.0"
+description = "Drop: reliable phone-to-Mac file transfer (Mac server)"
+requires-python = ">=3.12"
+dependencies = [
+  "starlette>=0.40",
+  "uvicorn>=0.30",
+  "httptools>=0.6",
+  "qrcode>=7.4",
+]
+
+[project.scripts]
+drop-server = "drop_server.cli:main"
+
+[dependency-groups]
+dev = [
+  "pytest>=8",
+  "httpx>=0.27",
+  "playwright>=1.45",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/drop_server"]

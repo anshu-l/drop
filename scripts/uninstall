@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Remove the login agent and the tailscale serve mapping. Received files (~/Drop) are never touched.
+#   scripts/uninstall           # keep Drop's state (pairing, history) for a later reinstall
+#   scripts/uninstall --purge   # also delete ~/Library/Application Support/Drop and the logs
+source "$(dirname "$0")/_common.sh"
+PURGE=0
+for a in "$@"; do [ "$a" = "--purge" ] && PURGE=1; done
+DATA="${DROP_DATA_DIR:-$HOME/Library/Application Support/Drop}"
+PY="$DATA/app/venv/bin/python"
+PORT=8765
+if [ -x "$PY" ]; then
+  PORT="$("$PY" -c 'from drop_server.config import load_config; print(load_config().port)' 2>/dev/null || echo 8765)"
+fi
+launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null && echo "Stopped $LABEL" || true
+rm -f "$PLIST" && echo "Removed $PLIST"
+if [ -x "$PY" ] && [ -z "${DROP_SKIP_SERVE:-}" ]; then
+  TS="$("$PY" -c 'from drop_server.tailscale import find_cli; print(find_cli() or "")')"
+  if [ -n "$TS" ] && "$TS" serve status --json 2>/dev/null | grep -q "127.0.0.1:$PORT"; then
+    "$TS" serve --https=443 off && echo "Removed tailscale serve mapping"
+  fi
+fi
+rm -rf "$DATA/app" && echo "Removed the deployed server copy ($DATA/app)"
+if [ "$PURGE" = 1 ]; then
+  rm -rf "$DATA" "${DROP_LOG_DIR:-$HOME/Library/Logs/Drop}" && echo "Deleted $DATA and logs"
+fi
+echo "Drop uninstalled. Your received files are still in ~/Drop (or your configured folder)."

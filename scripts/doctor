@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Check Python, the server, launchd, Tailscale, tailscale serve and the HTTPS name; print fixes.
+source "$(dirname "$0")/_common.sh"
+drop_py doctor

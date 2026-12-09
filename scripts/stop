@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Stop Drop until the next login (or scripts/start). Transfers resume when it starts again.
+source "$(dirname "$0")/_common.sh"
+if launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
+  launchctl bootout "gui/$(id -u)/$LABEL"
+  echo "Drop stopped."
+else
+  echo "Drop is not running under launchd."
+fi

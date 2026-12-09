@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Show whether Drop is running and recent transfers.
+source "$(dirname "$0")/_common.sh"
+drop_py status "$@"

@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Show a one-time pairing code and QR code for the phone.
+source "$(dirname "$0")/_common.sh"
+drop_py pair "$@"

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Run every automated test and write a report to docs/test-reports/. Use --all to include slow scenarios.
+source "$(dirname "$0")/_common.sh"
+cd "$DROP_ROOT"
+REPORT="docs/test-reports/$(date +%Y-%m-%d).md"
+mkdir -p docs/test-reports
+ARGS=("$@")
+{
+  echo "# Test report $(date '+%Y-%m-%d %H:%M')"
+  echo
+  echo "Machine: $(sw_vers -productName) $(sw_vers -productVersion), $(uname -m); Python $("$UV" run --project server python -c 'import platform;print(platform.python_version())'); node $(node --version 2>/dev/null || echo n/a)"
+  echo
+  echo '## Phone app unit tests (node --test)'
+  echo '```'
+} > "$REPORT"
+status=0
+if command -v node >/dev/null; then
+  node --test web/tests/*.test.mjs 2>&1 | grep -E '^(✔|✖|ℹ (tests|pass|fail))' >> "$REPORT" || status=1
+else
+  echo "node not installed: skipped" >> "$REPORT"
+fi
+printf '```\n\n## Server unit, end-to-end fault-injection and browser tests (pytest)\n```\n' >> "$REPORT"
+"$UV" run --project server pytest -q -rA ${ARGS[@]+"${ARGS[@]}"} 2>&1 | grep -E '^(PASSED|FAILED|ERROR|SKIPPED)|passed|failed' >> "$REPORT" || status=1
+echo '```' >> "$REPORT"
+tail -n 3 "$REPORT"
+echo "Report: $REPORT"
+exit $status

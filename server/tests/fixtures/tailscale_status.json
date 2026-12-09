@@ -1,0 +1,21 @@
+{
+  "Version": "1.78.1",
+  "BackendState": "Running",
+  "MagicDNSSuffix": "tail1234.ts.net",
+  "CertDomains": ["macbook.tail1234.ts.net"],
+  "Self": {
+    "ID": "n1", "HostName": "macbook", "DNSName": "macbook.tail1234.ts.net.", "OS": "macOS",
+    "TailscaleIPs": ["100.64.0.1", "fd7a:115c:a1e0::1"], "Online": true
+  },
+  "Peer": {
+    "nodekey:aaa": {
+      "ID": "n2", "HostName": "galaxy-s23-ultra", "DNSName": "galaxy-s23-ultra.tail1234.ts.net.", "OS": "android",
+      "TailscaleIPs": ["100.101.102.103", "fd7a:115c:a1e0::2"], "Relay": "blr",
+      "CurAddr": "192.168.1.23:41641", "Online": true, "Active": true
+    },
+    "nodekey:bbb": {
+      "ID": "n3", "HostName": "old-phone", "DNSName": "old-phone.tail1234.ts.net.", "OS": "android",
+      "TailscaleIPs": ["100.90.1.2"], "Relay": "blr", "CurAddr": "", "Online": true, "Active": true
+    }
+  }
+}

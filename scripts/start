@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Start Drop (via launchd if installed, otherwise in the foreground).
+source "$(dirname "$0")/_common.sh"
+if [ -f "$PLIST" ]; then
+  launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null || launchctl kickstart -k "gui/$(id -u)/$LABEL"
+  echo "Drop started (launchd: $LABEL). Logs: ~/Library/Logs/Drop/drop.log"
+else
+  echo "Drop is not installed as a login item; running in the foreground (Ctrl+C to stop)."
+  echo "Run scripts/install to start it at login and restart it automatically."
+  exec "$UV" run --project "$SERVER_DIR" --no-dev python -m drop_server serve
+fi
