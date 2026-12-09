@@ -124,8 +124,11 @@ with Retry (PRD rule 10). Only an explicit Retry (`retry: true`) or a fingerprin
 A retried failed upload keeps its verified chunks; an expired one starts again.
 
 ## D-014 Chunk size and parallelism defaults
-Set from `scripts/bench` results; see `docs/benchmarks/`. The server sends the tuning to the phone in
-`/status`, so it can be changed without an app update (`chunk_size`, `parallel` in `config.toml`).
+8 MiB chunks, 4 in flight, chosen from `scripts/bench` (docs/benchmarks/2026-12-09-loopback.md): best
+combination on loopback, and the browser engine reaches 76–79% of a plain upload on an emulated 20 MB/s
+link and ~98% on a relayed-like 4 MB/s link. The flush (7 ms per 8 MiB) is far from limiting. The server
+sends the tuning to the phone in `/status`, so it can be changed without an app update (`chunk_size`,
+`parallel` in `config.toml`). Phone memory use is bounded by about parallel × chunk size (~32 MB).
 
 ## D-015 The login agent runs a deployed copy outside the repo
 - **Found while testing install:** macOS privacy protection (TCC) blocks background processes started by

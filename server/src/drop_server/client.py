@@ -9,6 +9,7 @@ Algorithm (mirrors web/js/engine.js):
 
 from __future__ import annotations
 
+import gc
 import hashlib
 import os
 import random
@@ -277,6 +278,11 @@ class DropClient:
                     raise Temporary("stopped by test")
                 inflight.add(pool.submit(self._send_chunk, tid, idx, data, res, corrupt, duplicate, sent_once))
                 sent_now += 1
+                del data
+                if sent_now % 4 == 0:
+                    # httpx request/response objects form reference cycles that pin each chunk's buffer until
+                    # the cyclic GC runs (it counts objects, not bytes). Collect regularly to keep memory flat.
+                    gc.collect()
             for f in inflight:
                 if f.exception():
                     errors.append(f.exception())

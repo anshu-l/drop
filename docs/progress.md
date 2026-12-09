@@ -13,8 +13,13 @@ _Last updated: 2026-12-09_
 
 M0–M2 were built together (the protocol, outbox and recovery are tightly linked), so they land as one commit.
 
+- M3 speed: `scripts/bench` (flush cost, chunk × parallel matrix, browser engine vs baseline under
+  emulated networks), results in `docs/benchmarks/2026-12-09-loopback.md`; defaults 8 MiB × 4 confirmed;
+  live speed/ETA, route pill (direct/relayed), slow-route banner.
+- Slow scenarios run: 4.2 GB upload (server peak 86 MB), 1 GB browser upload (JS heap flat).
+
 ## In progress
-- M3 speed: benchmarks, tuned defaults.
+- M4 polish and M5 hardening, docs, review.
 
 ## Blocked / needs the owner
 - Everything in `OWNER_CHECKLIST.md` (real phone, Tailscale, campus Wi-Fi).

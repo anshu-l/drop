@@ -288,7 +288,7 @@ def test_file_over_4gb_flat_memory(tmp_path):
     client_peak_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 * 1024)
     print(f"server peak RSS {peak_mb:.0f} MB, harness peak RSS {client_peak_mb:.0f} MB")
     assert peak_mb < 150, f"server memory not flat: {peak_mb:.0f} MB"
-    assert client_peak_mb < 400
+    assert client_peak_mb < 300, "harness memory must stay flat too"
     p.unlink()
     srv.stop()
 

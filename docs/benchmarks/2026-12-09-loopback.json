@@ -1,0 +1,215 @@
+{
+  "date": "2026-12-09 22:09",
+  "label": "loopback",
+  "url": "local temporary server",
+  "machine": "arm64 macOS 15.1.1, Python 3.13.14",
+  "fsync": {
+    "none": {
+      "flush_ms_median": 0.0001670005076448433,
+      "flush_ms_p95": 0.0002920005499618128,
+      "MBps": 4262.4013525571
+    },
+    "fsync": {
+      "flush_ms_median": 1.9803750001301523,
+      "flush_ms_p95": 2.3496250014432007,
+      "MBps": 2797.0932912511125
+    },
+    "full_fsync": {
+      "flush_ms_median": 7.052124999972875,
+      "flush_ms_p95": 12.334832999840728,
+      "MBps": 569.9275819086108
+    }
+  },
+  "sha256_MBps": 2393.2213799156957,
+  "matrix": {
+    "baseline_MBps": 624.2570807311146,
+    "rows": [
+      {
+        "chunk_mb": 2,
+        "parallel": 1,
+        "MBps": 161.37358339897472,
+        "ratio": 0.2585050108041673
+      },
+      {
+        "chunk_mb": 2,
+        "parallel": 2,
+        "MBps": 222.0548778499348,
+        "ratio": 0.35571062740669207
+      },
+      {
+        "chunk_mb": 2,
+        "parallel": 4,
+        "MBps": 271.0180233600067,
+        "ratio": 0.4341448927461055
+      },
+      {
+        "chunk_mb": 2,
+        "parallel": 6,
+        "MBps": 271.0892571897417,
+        "ratio": 0.4342590025126325
+      },
+      {
+        "chunk_mb": 4,
+        "parallel": 1,
+        "MBps": 224.64410130823734,
+        "ratio": 0.3598583151754397
+      },
+      {
+        "chunk_mb": 4,
+        "parallel": 2,
+        "MBps": 309.0373817530604,
+        "ratio": 0.4950482602313832
+      },
+      {
+        "chunk_mb": 4,
+        "parallel": 4,
+        "MBps": 255.39177401900074,
+        "ratio": 0.409113139285328
+      },
+      {
+        "chunk_mb": 4,
+        "parallel": 6,
+        "MBps": 314.27101923940967,
+        "ratio": 0.5034320457708596
+      },
+      {
+        "chunk_mb": 8,
+        "parallel": 1,
+        "MBps": 264.20628008531264,
+        "ratio": 0.42323313301609766
+      },
+      {
+        "chunk_mb": 8,
+        "parallel": 2,
+        "MBps": 341.41441925844646,
+        "ratio": 0.5469131705460037
+      },
+      {
+        "chunk_mb": 8,
+        "parallel": 4,
+        "MBps": 455.9942540313958,
+        "ratio": 0.7304590818534994
+      },
+      {
+        "chunk_mb": 8,
+        "parallel": 6,
+        "MBps": 416.2703155360425,
+        "ratio": 0.6668251404509773
+      },
+      {
+        "chunk_mb": 16,
+        "parallel": 1,
+        "MBps": 307.71366642373994,
+        "ratio": 0.4929277951695049
+      },
+      {
+        "chunk_mb": 16,
+        "parallel": 2,
+        "MBps": 209.59121321590462,
+        "ratio": 0.33574503147074686
+      },
+      {
+        "chunk_mb": 16,
+        "parallel": 4,
+        "MBps": 208.14224408411314,
+        "ratio": 0.33342392182455033
+      },
+      {
+        "chunk_mb": 16,
+        "parallel": 6,
+        "MBps": 164.10486967080803,
+        "ratio": 0.26288026958158395
+      },
+      {
+        "chunk_mb": 32,
+        "parallel": 1,
+        "MBps": 200.79817935156527,
+        "ratio": 0.3216594341491415
+      },
+      {
+        "chunk_mb": 32,
+        "parallel": 2,
+        "MBps": 190.2618037873481,
+        "ratio": 0.3047811705467852
+      },
+      {
+        "chunk_mb": 32,
+        "parallel": 4,
+        "MBps": 135.53184932105034,
+        "ratio": 0.2171090300847189
+      },
+      {
+        "chunk_mb": 32,
+        "parallel": 6,
+        "MBps": 135.85809750364396,
+        "ratio": 0.21763164839801302
+      }
+    ]
+  },
+  "browser": [
+    {
+      "profile": "wifi-direct ~20 MB/s, 15 ms",
+      "chunk_mb": 4,
+      "parallel": 2,
+      "baseline_MBps": 19.003879958833334,
+      "engine_MBps": 13.114037484286472,
+      "ratio": 0.6900715807874191
+    },
+    {
+      "profile": "wifi-direct ~20 MB/s, 15 ms",
+      "chunk_mb": 8,
+      "parallel": 2,
+      "baseline_MBps": 19.003879958833334,
+      "engine_MBps": 12.113564668769717,
+      "ratio": 0.6374258675076045
+    },
+    {
+      "profile": "wifi-direct ~20 MB/s, 15 ms",
+      "chunk_mb": 8,
+      "parallel": 4,
+      "baseline_MBps": 19.003879958833334,
+      "engine_MBps": 13.357450953109781,
+      "ratio": 0.7028802003614534
+    },
+    {
+      "profile": "wifi-direct ~20 MB/s, 15 ms",
+      "chunk_mb": 16,
+      "parallel": 4,
+      "baseline_MBps": 19.003879958833334,
+      "engine_MBps": 11.914513366596887,
+      "ratio": 0.6269516221111897
+    },
+    {
+      "profile": "relayed ~4 MB/s, 80 ms",
+      "chunk_mb": 4,
+      "parallel": 2,
+      "baseline_MBps": 3.937912250188331,
+      "engine_MBps": 3.862681666746676,
+      "ratio": 0.9808958202565187
+    },
+    {
+      "profile": "relayed ~4 MB/s, 80 ms",
+      "chunk_mb": 8,
+      "parallel": 2,
+      "baseline_MBps": 3.937912250188331,
+      "engine_MBps": 3.844274833614521,
+      "ratio": 0.9762215583728836
+    },
+    {
+      "profile": "relayed ~4 MB/s, 80 ms",
+      "chunk_mb": 8,
+      "parallel": 4,
+      "baseline_MBps": 3.937912250188331,
+      "engine_MBps": 3.851369242002506,
+      "ratio": 0.9780231242629427
+    },
+    {
+      "profile": "relayed ~4 MB/s, 80 ms",
+      "chunk_mb": 16,
+      "parallel": 4,
+      "baseline_MBps": 3.937912250188331,
+      "engine_MBps": 3.7997229368691867,
+      "ratio": 0.9649079754602111
+    }
+  ]
+}

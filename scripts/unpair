@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Remove every paired phone (each must pair again with scripts/pair).
+source "$(dirname "$0")/_common.sh"
+drop_py unpair
