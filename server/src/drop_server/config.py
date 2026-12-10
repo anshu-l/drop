@@ -22,6 +22,8 @@ class Config:
     web_dir: Path = REPO_ROOT / "web"
     # Where finished files go: <dest_root>/YYYY-MM-DD/<name>
     dest_root: Path = Path.home() / "Drop"
+    # True: <dest_root>/YYYY-MM-DD/<name>. False: every file straight into <dest_root>/<name>.
+    day_folders: bool = True
     # If dest_root lives on a drive, the mount point that must be present (auto for /Volumes/<name>/...).
     dest_volume: Path | None = None
     # When the destination drive is missing at publish time: "fallback" -> publish into fallback_root,
@@ -128,8 +130,10 @@ def _typename(t) -> str:
 
 
 CONFIG_TEMPLATE = """# Drop server configuration. Restart Drop after editing (scripts/stop && scripts/start).
-# Where finished files go. Files land in <dest_root>/YYYY-MM-DD/.
+# Where finished files go. Files land in <dest_root>/YYYY-MM-DD/ (or straight in dest_root
+# with day_folders = false). Same-name files are never overwritten: they become "name (2).ext".
 dest_root = "{dest_root}"
+day_folders = true
 # For an external drive use e.g. dest_root = "/Volumes/MyDrive/Drop".
 # If the drive is missing when a file is ready: "fallback" saves it to fallback_root,
 # "hold" keeps it safe on the internal disk and moves it when the drive returns.

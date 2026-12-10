@@ -208,6 +208,23 @@ def test_publish_never_overwrites_foreign_file(tmp_path):
     assert (day / "a.txt").read_bytes() == b"user's own file"
 
 
+def test_day_folders_off_publishes_straight_into_dest_root(tmp_path):
+    svc = make_svc(tmp_path, day_folders=False)
+    dest = tmp_path / "dest"
+    dest.mkdir(parents=True)
+    (dest / "a.txt").write_bytes(b"user's own file")
+
+    async def go():
+        await svc.create(None, {"transfer_id": "flatdest0001", "name": "a.txt", "size": 3, "chunk_size": MiB})
+        await send_all(svc, "flatdest0001", b"new", MiB)
+        return await svc.complete("flatdest0001", hashlib.sha256(b"new").hexdigest())
+
+    out = run(go())
+    assert out["state"] == "done"
+    assert Path(out["path"]) == dest / "a (2).txt"
+    assert (dest / "a.txt").read_bytes() == b"user's own file"
+
+
 def test_identical_file_already_at_target_counts_as_already(tmp_path):
     svc = make_svc(tmp_path)
     day = tmp_path / "dest" / time.strftime("%Y-%m-%d")

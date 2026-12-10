@@ -721,10 +721,10 @@ class TransferService:
         self.stats.files_done += 1
 
     async def _place(self, row, src: Path, root: Path, sha: str):
-        """Publish src into root/YYYY-MM-DD/ without ever overwriting. Returns (state, path)."""
+        """Publish src into root/YYYY-MM-DD/ (or root/ without day folders), never overwriting.
+        Returns (state, path)."""
         tid = row["transfer_id"]
-        day = time.strftime("%Y-%m-%d")
-        folder = root / day
+        folder = root / time.strftime("%Y-%m-%d") if self.cfg.day_folders else root
         await asyncio.to_thread(folder.mkdir, parents=True, exist_ok=True)
         if row["mtime_ms"]:
             mt = row["mtime_ms"] / 1000.0

@@ -71,6 +71,7 @@ Only **done** and **already on Mac** mean the file is safe on the Mac.
 Edit `~/Library/Application Support/Drop/config.toml`, then run `scripts/stop && scripts/start`:
 ```toml
 dest_root = "/Users/you/Drop"          # or "/Volumes/MyDrive/Drop" for an external drive
+day_folders = true                     # false: files go straight into dest_root (no YYYY-MM-DD/ folders)
 missing_drive = "fallback"             # drive missing: "fallback" -> save into fallback_root,
                                        #                "hold" -> keep safely on the Mac, move when it returns
 fallback_root = "/Users/you/Drop"
