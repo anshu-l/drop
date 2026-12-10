@@ -1,17 +1,185 @@
 # Drop
 
 Send any file from an Android phone to your Mac, reliably. Tap **Share → Drop** in any app; the file lands
-in `~/Drop/YYYY-MM-DD/` on the Mac, byte for byte, even across network drops, app closes, Mac sleep or a
-server crash. It works on networks that block device-to-device traffic, because it runs over
-[Tailscale](https://tailscale.com).
+in a folder on the Mac (default `~/Drop/YYYY-MM-DD/`), byte for byte, even across network drops, app
+closes, Mac sleep or a server crash. It works on networks that block device-to-device traffic (campus
+Wi-Fi), because it runs over [Tailscale](https://tailscale.com), a free private network between your own
+devices.
 
 - **Phone:** an installable web app (PWA) in Chrome on Android, registered in the system share menu.
-- **Mac:** a small Python server, started at login by launchd, listening on `127.0.0.1` only and published
-  inside your tailnet with `tailscale serve` (HTTPS at `https://<mac>.<tailnet>.ts.net`).
-- **Direction:** phone → Mac only. You share manually; nothing syncs in the background.
+- **Mac:** a small Python server (~78 MB on disk, ~12–35 MB of RAM), started at login, listening on
+  `127.0.0.1` only and published *inside your own tailnet* with `tailscale serve`.
+- **Direction:** phone → Mac only. (Mac → phone: Tailscale's built-in Taildrop, see the end of this page.)
 
-First-time setup: **[SETUP.md](SETUP.md)**. Device tests: **[OWNER_CHECKLIST.md](OWNER_CHECKLIST.md)**.
-Design decisions: [docs/decisions.md](docs/decisions.md). Requirements: [docs/PRD.md](docs/PRD.md).
+**Contents:** [How it works](#how-it-works) · [Full setup, step by step](#full-setup-step-by-step) ·
+[Moving to a new Mac or phone](#moving-to-a-new-mac-or-phone) · [Daily use](#daily-use) ·
+[Settings](#settings-mac) · [Commands](#commands) · [Troubleshooting](#troubleshooting)
+
+More detail: [SETUP.md](SETUP.md) (setup with every click), [OWNER_CHECKLIST.md](OWNER_CHECKLIST.md)
+(device tests), [docs/decisions.md](docs/decisions.md) (design decisions), [docs/PRD.md](docs/PRD.md)
+(requirements).
+
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph PHONE["📱 Android phone"]
+        APP["Gallery / Files / any app"] -->|"Share → Drop"| PWA["Drop app (PWA in Chrome)<br/>outbox + private copy"]
+        PWA --> TSP["Tailscale app<br/>(VPN, only for your devices)"]
+    end
+    TSP ==>|"encrypted tunnel (WireGuard)<br/>direct, or via a Tailscale relay"| TSM
+    subgraph MAC["💻 Mac"]
+        TSM["Tailscale<br/>tailscale serve: HTTPS on<br/>https://mac-name.tailnet.ts.net"] -->|"forwards to"| SRV["Drop server<br/>127.0.0.1:8765 (local only)"]
+        SRV -->|"verified, atomic save"| DEST["📁 your folder<br/>e.g. ~/Drop/2026-12-10/"]
+        LD["launchd login item"] -.->|"starts at login,<br/>restarts on crash"| SRV
+    end
+```
+
+- Nothing is exposed to the internet. Only devices signed in to *your* Tailscale account can reach the Mac,
+  and Funnel (Tailscale's public sharing) is never used: `scripts/doctor` fails if it is on.
+- Tailscale also gives the Mac a real HTTPS certificate for its private name, which Chrome requires before it
+  will install the Drop app.
+
+What happens when you share a file:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as You
+    participant P as Drop on the phone
+    participant M as Drop server on the Mac
+    participant D as Destination folder
+    U->>P: Share → Drop (one or many files)
+    P->>P: Record each file in the outbox (before the page even loads)
+    P->>M: Open upload (name, size, fingerprint)
+    M-->>P: Chunks I already have (resume)
+    loop every missing 8 MiB chunk, 4 at a time
+        P->>M: Chunk + SHA-256
+        M->>M: Check hash, write, flush to disk (F_FULLFSYNC)
+        M-->>P: Stored ✔ (progress only counts flushed data)
+    end
+    P->>M: Complete (SHA-256 of the whole file)
+    M->>M: Re-hash the whole file from disk and compare
+    M->>D: Atomic rename, never overwrites (name (2).ext)
+    M-->>P: done · safe on Mac
+    M->>U: Mac notification "file saved"
+```
+
+If the network drops, the app is closed, the Mac sleeps or the server crashes, the phone keeps the file in
+its outbox and later sends only the missing chunks.
+
+## Full setup, step by step
+
+About 20 minutes, once. You need: a Mac (macOS 13+), an Android phone with Chrome, a free Tailscale account.
+
+```mermaid
+flowchart TD
+    A["1. Tailscale account<br/>tailscale.com → Sign up (Google/GitHub/email)"] --> B["2. Mac: install Tailscale app<br/>menu bar icon → Log in"]
+    A --> C["3. Phone: install Tailscale from Play Store<br/>sign in with the SAME account, switch on"]
+    B --> D{"4. Admin console<br/>login.tailscale.com/admin/machines<br/>shows 2 machines Connected?"}
+    C --> D
+    D -- no --> B
+    D -- yes --> E["5. login.tailscale.com/admin/dns<br/>Enable MagicDNS + Enable HTTPS Certificates"]
+    E --> F["6. Mac Terminal: install uv, git clone, scripts/install"]
+    F --> G{"7. scripts/doctor<br/>all ✔ ?"}
+    G -- "✘ (prints the fix)" --> F
+    G -- yes --> H["8. Phone Chrome: open https://mac-name.tailnet.ts.net<br/>⋮ → Add to home screen → Install"]
+    H --> I["9. Mac: scripts/pair → enter 6-digit code in Drop<br/>pill turns green: Mac connected"]
+    I --> J["10. Gallery → Share → Drop ✔"]
+```
+
+### 1–4. Tailscale on both devices
+1. Create a free account at <https://tailscale.com> (**Get started**; sign in with Google, GitHub, Microsoft
+   or email). This account *is* your private network ("tailnet").
+2. **Mac:** install Tailscale from <https://tailscale.com/download/mac> (or the Mac App Store). Open it,
+   click the Tailscale icon in the **menu bar** → **Log in**, sign in. Allow the VPN configuration if macOS
+   asks. Tailscale adds itself to Login Items, so it starts with the Mac.
+3. **Phone:** install **Tailscale** from the Play Store, sign in with the **same account**, switch it on and
+   allow the VPN request.
+   *Recommended:* Settings → Connections → More connection settings → VPN → ⚙️ next to Tailscale →
+   **Always-on VPN**, so it reconnects after the phone restarts. Only traffic to your own devices goes
+   through it; normal internet is unaffected.
+4. Open <https://login.tailscale.com/admin/machines>. You should see **2 machines**, both **Connected**.
+   If the Mac is missing, it is not logged in yet (step 2).
+
+### 5. MagicDNS and HTTPS (once per tailnet, not per device)
+Open <https://login.tailscale.com/admin/dns>:
+- **MagicDNS** → Enable (gives the Mac a stable name like `my-mac.tail1234.ts.net`).
+- **HTTPS Certificates** → Enable (lets Tailscale issue a real certificate for that name).
+
+This is a setting of the whole tailnet; nothing to do on the phone.
+
+### 6–7. Install Drop on the Mac
+```sh
+# uv: a small Python manager (skip if `uv --version` works). Reopen Terminal afterwards.
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+git clone https://github.com/anshu-l/drop.git
+cd drop
+scripts/install     # Python 3.13 via uv, deploys Drop, adds the login item, runs `tailscale serve`
+scripts/doctor      # every line should be ✔ — it also prints your phone address
+```
+`scripts/install` deploys a copy to `~/Library/Application Support/Drop/app` (macOS blocks background
+programs from reading Desktop/Documents, so the clone can live anywhere). Re-run it after any code change.
+The very first HTTPS request can take ~15 s while Tailscale fetches the certificate.
+
+### 8. Install the app on the phone
+1. Tailscale on the phone is **on**.
+2. Open **Chrome** (not Samsung Internet) → go to the address doctor printed, e.g.
+   `https://my-mac.tail1234.ts.net`.
+3. ⋮ menu → **Add to home screen** → **Install** (on some versions: **Install app**). Choose *Install*, not
+   *Create shortcut*: only the installed app appears in the share menu.
+4. Open **Drop** from the home screen.
+
+### 9. Pair (once per phone)
+```sh
+scripts/pair        # shows a 6-digit code and a QR code, valid 10 minutes, single use
+```
+Type the code into **Pair with your Mac** in Drop (or scan the QR). The pill at the top turns green:
+**Mac connected · direct** (or *relayed*).
+
+### 10. Test
+Gallery → pick a photo → **Share** → **Drop**. It shows **done · safe on Mac** and appears in the
+destination folder. The first time, macOS asks to allow notifications from **Script Editor** (Drop's
+notifications are sent through it): click **Allow**.
+
+### After that: nothing to run
+Drop starts at login, Tailscale starts at login, the `tailscale serve` mapping and the pairing are saved, and
+the certificate renews itself. Day to day: **Share → Drop**. Things to know:
+- The Mac must be on and logged in (lid may be closed when idle; keep it open during a big transfer).
+- Tailscale device keys expire after ~180 days by default: Tailscale then asks you to log in again on that
+  device (one tap). You can disable key expiry per machine in the admin console.
+- Partial uploads left unfinished for 7 days are cleaned up; finished files are never touched.
+
+## Moving to a new Mac or phone
+
+```mermaid
+flowchart LR
+    subgraph OLD["Old Mac (optional clean-up)"]
+        O1["scripts/uninstall<br/>(--purge also deletes pairing + history)"] --> O2["admin console → Machines →<br/>old Mac → ⋯ → Remove"]
+    end
+    subgraph NEW["New Mac"]
+        N1["Tailscale: install + Log in<br/>(same account)"] --> N2["uv + git clone + scripts/install"]
+        N2 --> N3["scripts/doctor ✔<br/>(new address: new-mac.tailnet.ts.net)"]
+        N3 --> N4["Optional: set dest_root / day_folders<br/>in config.toml, then scripts/install"]
+    end
+    subgraph PH["Phone"]
+        P1["Chrome → new Mac's address<br/>→ Install app again"] --> P2["scripts/pair on the new Mac<br/>→ enter code"]
+    end
+    OLD -.-> NEW
+    N3 --> P1
+```
+
+- **What carries over:** nothing needs to. The tailnet settings (MagicDNS, HTTPS) belong to your account,
+  so a new Mac only needs to log in. Files you already received stay wherever you put them (copy them over
+  with the rest of your data if you like).
+- **What is per-Mac:** the pairing and history (in `~/Library/Application Support/Drop`) and the Mac's
+  address. A new Mac has a new address, so the phone installs Drop from that address and pairs again.
+  The old home-screen app can be uninstalled.
+- **New phone:** install Tailscale (same account), open the Mac's address in Chrome, install Drop,
+  `scripts/pair`. To revoke all old phones: `scripts/unpair`.
+- **Your settings** live in `~/Library/Application Support/Drop/config.toml` (see [Settings](#settings-mac));
+  copy the lines you changed (e.g. `dest_root`, `day_folders`) to the new Mac and run `scripts/install`.
 
 ## Daily use
 - **Share:** in Gallery, WhatsApp, Files or any app, select one or many items → Share → **Drop**. Drop opens
@@ -122,9 +290,9 @@ original date (check with Diagnostics → File date check). In that case the dat
 | Deployed server (venv: starlette, uvicorn, httptools, qrcode) | ~4 MB |
 | Phone web app | ~0.2 MB |
 | **Runtime total** | **~76 MB** |
-| *Optional, development only:* dev venv in `server/.venv` with pytest, httpx and Playwright | ~180 MB (Playwright ~160 MB). Tests use your installed Google Chrome, so no browser download. |
+| *Optional, development only:* `server/.venv` with pytest, httpx and Playwright, created by `scripts/test` | ~180 MB (Playwright ~160 MB); delete it any time. Tests use your installed Google Chrome, so no browser download. |
 
-The idle server uses about 34 MB of RAM and almost no CPU (docs/benchmarks/2026-12-09-loopback.md).
+The idle server uses about 12–35 MB of RAM and almost no CPU (docs/benchmarks/2026-12-09-loopback.md).
 Memory stays flat during transfers of any size: a 4.2 GB upload peaked at 86 MB.
 
 ## Protocol (`/api/v1`)
@@ -159,3 +327,8 @@ All requests except `health` and `pair` need `Authorization: Bearer <device toke
   `tailscale serve` only (doctor fails if Funnel is on). Tokens are stored hashed and never logged. File
   names are cleaned (no path separators, `..`, control or bidi characters; emoji and Hindi kept; 255-byte
   limit). Input sizes are bounded (JSON ≤ 256 KB, chunk ≤ 64 MiB, file ≤ 1 TiB).
+
+## Mac → phone
+Drop only sends phone → Mac. For the other direction use Tailscale's built-in **Taildrop**: in Finder,
+right-click a file → **Share** → **Tailscale** → your phone, or in Terminal
+`tailscale file cp <file> <phone-name>:`. It arrives in the phone's Downloads (Tailscale must be on).
