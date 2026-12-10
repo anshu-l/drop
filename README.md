@@ -332,3 +332,7 @@ All requests except `health` and `pair` need `Authorization: Bearer <device toke
 Drop only sends phone → Mac. For the other direction use Tailscale's built-in **Taildrop**: in Finder,
 right-click a file → **Share** → **Tailscale** → your phone, or in Terminal
 `tailscale file cp <file> <phone-name>:`. It arrives in the phone's Downloads (Tailscale must be on).
+
+## License
+[MIT](LICENSE). The vendored [hash-wasm](https://github.com/Daninet/hash-wasm) library in `web/vendor/` is
+also MIT-licensed ([its license](web/vendor/hash-wasm.LICENSE)).
