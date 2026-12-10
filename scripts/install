@@ -14,8 +14,16 @@ DATA_DIR="${DROP_DATA_DIR:-$HOME/Library/Application Support/Drop}"
 APP_DIR="$DATA_DIR/app"
 echo "==> Deploying the server to $APP_DIR"
 mkdir -p "$APP_DIR"
-UV_PROJECT_ENVIRONMENT="$APP_DIR/venv" "$UV" sync --project "$SERVER_DIR" --no-dev --no-editable --frozen --quiet 2>/dev/null \
-  || UV_PROJECT_ENVIRONMENT="$APP_DIR/venv" "$UV" sync --project "$SERVER_DIR" --no-dev --no-editable --quiet
+UV_PROJECT_ENVIRONMENT="$APP_DIR/venv" "$UV" sync --project "$SERVER_DIR" --no-dev --no-editable --reinstall-package drop-server --frozen --quiet 2>/dev/null \
+  || UV_PROJECT_ENVIRONMENT="$APP_DIR/venv" "$UV" sync --project "$SERVER_DIR" --no-dev --no-editable --reinstall-package drop-server --quiet
+# Fail loudly if the deployed package is not exactly the source (e.g. a stale cached wheel).
+SITE=$(echo "$APP_DIR"/venv/lib/python3*/site-packages/drop_server)
+for f in "$SERVER_DIR"/src/drop_server/*.py; do
+  if ! cmp -s "$f" "$SITE/$(basename "$f")"; then
+    echo "    Deployed code differs from source ($(basename "$f")). Aborting; nothing was restarted." >&2
+    exit 1
+  fi
+done
 rm -rf "$APP_DIR/web.new" && cp -R "$DROP_ROOT/web" "$APP_DIR/web.new" && rm -rf "$APP_DIR/web" && mv "$APP_DIR/web.new" "$APP_DIR/web"
 rm -rf "$APP_DIR/web/tests"
 PY="$APP_DIR/venv/bin/python"
