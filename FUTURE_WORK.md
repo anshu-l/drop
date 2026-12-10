@@ -1,0 +1,60 @@
+# Future work
+
+What changed after the first release, what still needs checking on real devices, and ideas for later.
+Newest first. Design decisions are in [docs/decisions.md](docs/decisions.md) (D-022 to D-025).
+
+## Changes since the first release (2026-12-10)
+
+First real install (on the owner's Mac, Galaxy S23 Ultra) and the changes it led to:
+
+| Change | Why | Decision |
+|---|---|---|
+| New setting `day_folders` (default `true`). `false` saves every file straight into `dest_root`, with no `YYYY-MM-DD/` folders. Names still never collide (`name (2).ext`). | The owner wanted one flat folder (`~/Anshul's phone`, with a Desktop shortcut). | D-022 |
+| `scripts/install` waits for the old launchd instance to stop before starting the new one, and retries. | Re-running install failed with `Bootstrap failed: 5: Input/output error`, leaving Drop stopped. | D-023 |
+| `scripts/install` always rebuilds the server (`--reinstall-package drop-server`) and refuses to restart if the deployed code differs from the source. | uv reused a cached build with the same version number, so re-installs kept running **old code** without any warning. | D-024 |
+| `scripts/pair`, `status`, `doctor` and `unpair` use the installed copy of the server when there is one. | The 180 MB development environment (`server/.venv`) is no longer needed day to day; it can be deleted, and `scripts/test` recreates it. | D-025 |
+| README: diagrams of how it works, a step-by-step setup including all Tailscale steps, moving to a new Mac or phone, Mac → phone with Taildrop. MIT license. | The repo is public (github.com/anshu-l/drop) and has to be enough to set Drop up again on a new machine. | — |
+
+Measured on the real setup: ~12 MB/s phone → Mac over a direct Tailscale connection (291 MB in 24 s),
+~4–5 MB/s when relayed. That makes 10 GB about 15 minutes direct, or 35–40 minutes relayed. Server memory
+is 12–35 MB, and the runtime takes ~78 MB of disk.
+
+## Still to check on the real devices
+
+From [OWNER_CHECKLIST.md](OWNER_CHECKLIST.md). Record what happens there.
+
+- [ ] The diagrams on the GitHub README render (Mermaid; not previewed before pushing).
+- [ ] Phone: Tailscale set to **Always-on VPN**, so Drop works after a phone restart.
+- [ ] Mac: notifications from **Script Editor** allowed ("file saved" alerts).
+- [ ] Restart both devices, then send one photo: everything comes back by itself.
+- [ ] A big transfer with the screen locked and with Drop in the background (does Chrome pause it, and does it resume?).
+- [ ] Switching networks mid-transfer (Wi-Fi → hotspot).
+- [ ] A file over 2 GB (is there room for the phone's private copy, or does it fall back to *keep Drop open*?).
+- [ ] File dates on the Mac match the originals (Diagnostics → File date check).
+- [ ] Speed ceiling: run the speed test on `/diagnostics.html`. If the baseline is well above 12 MB/s, tune
+      `chunk_size` / `parallel` (`scripts/bench`).
+- [ ] Before June 2027: Tailscale key expiry. Log in again on each device, or turn off key expiry for both
+      machines in the admin console.
+
+## Ideas for later
+
+Roughly in order of value. Nothing here has been started.
+
+1. **Mac menu bar app (Swift, ~1–2 MB, ~20–30 MB RAM).** Status, *Pair a phone* with an on-screen QR code,
+   *Open received folder*, Settings (folder, day folders), Start/Stop, Run checks, notifications named
+   "Drop" instead of "Script Editor". A thin shell over the existing Python commands. Estimate 2–3 h.
+   Deferred because the owner wants as few extra apps as possible.
+2. **Mac → phone in Drop.** A "To phone" folder on the Mac and a *From Mac* list in the phone app, with
+   resumable, verified downloads; files move to *Sent* once the phone confirms. Picks up only while Drop is
+   open (no push service). Until then, use Taildrop (see README).
+3. **One folder per phone.** Each paired phone gets its own destination folder automatically
+   ("Anshul's phone", "Mom's phone").
+4. **A Drop.app for others.** Python bundled inside the app, a `.dmg`, auto-update, and signing and
+   notarization (needs an Apple Developer account, $99/year) so macOS doesn't warn about an unidentified
+   developer. Estimate 2–3 h on top of the menu bar app.
+5. **For non-technical users** (only if Drop is to be shared widely):
+   - A same-Wi-Fi mode that needs no Tailscale account.
+   - An Android Play Store app (a wrapper around the PWA, $25 one-time).
+   - Later, an iPhone app: iOS Safari has no Web Share Target, so it has to be native.
+   - Opt-in diagnostics, a small beta with 3–5 people, and a simple website with a privacy statement.
+   - Compared with existing tools (LocalSend, PairDrop), Drop's strength is reliability on big files.

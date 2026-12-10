@@ -189,3 +189,24 @@ A reviewer subagent read the code against the PRD with fresh context. Confirmed 
     restarts the agent so cached tokens stop working at once; the bench reads the token from `DROP_TOKEN`;
     plist values are XML-escaped.
 12. Start-up OPFS clean-up no longer races with copies of brand-new shares.
+
+## D-022 Optional day folders (2026-12-10)
+`day_folders = false` in config.toml publishes straight into `dest_root`. Default stays `true` (PRD:
+`<dest>/YYYY-MM-DD/`). The no-overwrite rule is unchanged (`name (2).ext`). Test:
+`test_day_folders_off_publishes_straight_into_dest_root`.
+
+## D-023 Install waits for launchd to unload (2026-12-10)
+`launchctl bootout` returns before the old instance has stopped, so an immediate `bootstrap` failed with
+error 5 on every re-install. install now waits for the label to disappear (up to 10 s) and retries
+bootstrap up to 5 times.
+
+## D-024 Install always redeploys the current code (2026-12-10)
+`uv sync --no-editable` reused a cached `drop-server` wheel with the same version, so re-installs ran
+stale code with no warning. Found when a setting had no effect on the real install. install now passes
+`--reinstall-package drop-server`, then compares every deployed module with the source and aborts before
+restarting if any differs (fail loudly).
+
+## D-025 Scripts use the installed copy (2026-12-10)
+`pair`, `status`, `doctor` and `unpair` run the deployed venv's Python when it exists (that is the running
+code), falling back to `uv run` from source. The development environment (`server/.venv`, ~180 MB) is then
+only needed for `scripts/test` and `scripts/bench`, and can be deleted.

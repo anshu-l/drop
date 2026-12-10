@@ -16,7 +16,8 @@ devices.
 [Settings](#settings-mac) · [Commands](#commands) · [Troubleshooting](#troubleshooting)
 
 More detail: [SETUP.md](SETUP.md) (setup with every click), [OWNER_CHECKLIST.md](OWNER_CHECKLIST.md)
-(device tests), [docs/decisions.md](docs/decisions.md) (design decisions), [docs/PRD.md](docs/PRD.md)
+(device tests), [FUTURE_WORK.md](FUTURE_WORK.md) (recent changes, open checks, ideas),
+[docs/decisions.md](docs/decisions.md) (design decisions), [docs/PRD.md](docs/PRD.md)
 (requirements).
 
 ## How it works

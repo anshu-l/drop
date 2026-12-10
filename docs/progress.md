@@ -30,6 +30,13 @@ M0–M2 were built together (the protocol, outbox and recovery are tightly linke
 - Final test run: 10 JS unit tests; 105 pytest (server unit, e2e fault injection, Playwright) including the
   slow 4.2 GB and 1 GB scenarios, all passing (`docs/test-reports/2026-12-09.md` has the default run).
 
+## 2026-12-10: first real install
+- Installed on the owner's Mac with Tailscale; phone paired and sending (~12 MB/s direct).
+- Fixed: re-install failed to restart launchd (D-023) and silently kept stale code (D-024).
+- Added `day_folders` (D-022); scripts use the installed copy (D-025); README setup/migration diagrams;
+  MIT license; published at github.com/anshu-l/drop.
+- Open items and ideas: [FUTURE_WORK.md](../FUTURE_WORK.md).
+
 ## Not verified here (needs the owner)
 - Real phone, share sheet, Chrome background behaviour, OPFS quota, Android file dates.
 - Real Tailscale path, route direct/relayed, campus Wi-Fi vs hotspot speeds (the 70% target on the real path).
