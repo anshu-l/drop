@@ -210,3 +210,64 @@ restarting if any differs (fail loudly).
 `pair`, `status`, `doctor` and `unpair` run the deployed venv's Python when it exists (that is the running
 code), falling back to `uv run` from source. The development environment (`server/.venv`, ~180 MB) is then
 only needed for `scripts/test` and `scripts/bench`, and can be deleted.
+
+## D-026 Mac app: a window opened on demand, AppKit, driven through the CLI (2026-12-12)
+- **Options:** (a) a menu-bar icon (always running); (b) a normal app whose window is opened when needed and
+  that quits when it is closed; UI toolkit: AppKit, SwiftUI, Python `rumps`, Electron/Tauri.
+- **Choice:** (b) in Swift with AppKit, built with `swiftc` from Apple's free Command Line Tools (no Xcode).
+- **Why:** the owner asked for the least memory. Day to day nothing on the Mac needs attention (Share → Drop
+  works on its own), so an always-running icon would cost memory for nothing. Measured: 18 MB physical
+  footprint (peak 19 MB) while the window is open, 0% CPU idle, **0 MB when closed**. AppKit is the lightest
+  native option (SwiftUI and `rumps`/PyObjC cost roughly 2–3×; Electron 100+ MB). This relaxes the PRD's
+  "no Swift" rule with the owner's approval; "no Xcode" still holds, and the app is optional: Drop works
+  fully without it.
+- **One source of truth:** the app has no logic about transfers. It runs the deployed Python CLI
+  (`status --json`, `pair --json`, `config get|set`, `unpair`, `doctor`) and launchctl, the same commands as
+  the Terminal scripts, so it can't disagree with the server. There is still no admin web endpoint (D-009):
+  anything on the tailnet reaches the server through `tailscale serve` as 127.0.0.1, so a local-only HTTP
+  endpoint couldn't be told apart from the phone.
+- **Refresh:** every 3 s, and only while the app is in front (a status call costs ~0.05 s CPU and a 28 MB
+  child process that exits at once). Nothing runs in the background.
+- **Settings:** `config set` edits one line of `config.toml` in place (comments kept), checks the result
+  parses, writes atomically, then the app restarts Drop. Folders in Desktop, Documents and Downloads are
+  refused with a plain reason, because the launchd agent can't write there (D-015); the check is done by
+  name first so it never triggers a privacy prompt itself, case-insensitively and through the
+  `/System/Volumes/Data` alias (APFS spellings of the same folder). The nearest existing folder must be
+  writable (an unplugged `/Volumes/<drive>` is allowed: that is what `missing_drive` is for). A setting fixed
+  by a `DROP_*` variable in the login item is refused with that reason, since the variable would override
+  the file. New keys go above any `[table]`, and the result must parse to the new value before it replaces
+  the file.
+- **Restarts** wait for a *new* server process (launchd pid changes, answers health, still the same pid a
+  second later), because `launchctl kickstart -k` returns before the old process exits; a crash-looping
+  server after a bad setting is reported, not shown as success. Remove Phones restarts only a running Drop.
+- **Independent review** (a fresh reviewer agent, like D-021) found no data-loss or exposure problems; its
+  confirmed findings (the items above, a stale status overwriting the state after an action, an explicit
+  "status unknown" state, the stop wait loop, a double-clicked Pair, install's swiftc check and leftovers)
+  were all fixed.
+- Tests: `test_set_config_value_*`, `test_cli_json_status_pair_and_config`; the app was clicked through on
+  the real install (status, checks, pairing sheet, day-folders on/off with restart, stop/start), and the
+  pairing QR code was decoded back to the pairing link with Apple's QR reader.
+
+## D-027 Notifications as "Drop", falling back to osascript (2026-12-12)
+- The server runs `Drop.app/Contents/MacOS/Drop --notify <title> <message>` on a short thread. That process
+  posts through `UNUserNotificationCenter` (so macOS shows "Drop", and clicking a notification opens Drop)
+  and exits. Any failure (no app, not allowed yet, timeout) falls back to `osascript` (shown as "Script
+  Editor"), so a notification is never lost (rule 11, fail loudly).
+- The permission prompt is only ever requested when the owner opens the app, never from the background, so
+  a background notification can't stall on a prompt.
+- "Off" in System Settings also falls back. Considered respecting it, but on the owner's Mac macOS recorded
+  "off" when its permission banner was merely closed, so it isn't a reliable choice, and FR-15 makes
+  notifications a Must. To silence Drop on purpose: `notify = false` in config.toml. While Drop isn't allowed,
+  its window shows "Notifications come from Script Editor" with an **Allow…** button (opens the System
+  Settings page). A timeout (8 s) also falls back, which in a rare race can show one notification twice: a
+  duplicate is preferred over a lost alert.
+- Bundle id `io.github.anshu-l.drop` (reverse DNS of the project's home), so its notification settings
+  can't collide with another app's.
+- Test: `test_notification_goes_through_app_and_falls_back_to_osascript`.
+
+## D-028 Build workaround for a broken Command Line Tools install (2026-12-12)
+On the owner's Mac every Swift build failed with "redefinition of module 'SwiftBridging'": a stale 2023
+`usr/include/swift/module.modulemap` sits next to the newer `bridging.modulemap`. `mac/build.sh` detects
+exactly that case and hides the stale file from the compiler with a `-vfsoverlay` (no `sudo`, no system
+change). The permanent fix is `sudo rm /Library/Developer/CommandLineTools/usr/include/swift/module.modulemap`
+or reinstalling the Command Line Tools; the build then works without the overlay.

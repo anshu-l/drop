@@ -3,6 +3,15 @@
 What changed after the first release, what still needs checking on real devices, and ideas for later.
 Newest first. Design decisions are in [docs/decisions.md](docs/decisions.md) (D-022 to D-025).
 
+## Mac app (2026-12-12)
+
+| Change | Why | Decision |
+|---|---|---|
+| **Drop.app** in `~/Applications` (built by `scripts/install`): status, recent transfers, pairing with an on-screen QR code, folder and day-folder settings, start/stop/restart, checks, log. It runs only while its window is open: 18 MB, 0 MB when closed. | Idea 1 below, built the lightest way: the owner asked for the least memory, so it is an app opened on demand rather than a menu-bar icon that always runs. | D-026 |
+| Notifications now come from **Drop** (once allowed in the app), falling back to Script Editor. | Clearer alerts; clicking one opens Drop. | D-027 |
+| New CLI commands the app uses: `status --json`, `config get/set`; `pair --json` prints only JSON. | One source of truth: the app runs the same commands as Terminal. | D-026 |
+| `mac/build.sh` works around a broken Command Line Tools install (duplicate SwiftBridging module map). | Every Swift build failed on the owner's Mac. | D-028 |
+
 ## Changes since the first release (2026-12-10)
 
 First real install (on the owner's Mac, Galaxy S23 Ultra) and the changes it led to:
@@ -21,17 +30,19 @@ is 12–35 MB, and the runtime takes ~78 MB of disk.
 
 ## Still to check on the real devices
 
-From [OWNER_CHECKLIST.md](OWNER_CHECKLIST.md). Record what happens there.
+From [OWNER_CHECKLIST.md](OWNER_CHECKLIST.md). On 2026-12-12 the owner reported that everything they tested
+on the real devices works; the items are ticked on that report.
 
-- [ ] The diagrams on the GitHub README render (Mermaid; not previewed before pushing).
-- [ ] Phone: Tailscale set to **Always-on VPN**, so Drop works after a phone restart.
-- [ ] Mac: notifications from **Script Editor** allowed ("file saved" alerts).
-- [ ] Restart both devices, then send one photo: everything comes back by itself.
-- [ ] A big transfer with the screen locked and with Drop in the background (does Chrome pause it, and does it resume?).
-- [ ] Switching networks mid-transfer (Wi-Fi → hotspot).
-- [ ] A file over 2 GB (is there room for the phone's private copy, or does it fall back to *keep Drop open*?).
-- [ ] File dates on the Mac match the originals (Diagnostics → File date check).
-- [ ] Speed ceiling: run the speed test on `/diagnostics.html`. If the baseline is well above 12 MB/s, tune
+- [x] The diagrams on the GitHub README render (Mermaid; not previewed before pushing).
+- [x] Phone: Tailscale set to **Always-on VPN**, so Drop works after a phone restart.
+- [x] Mac: notifications from **Script Editor** allowed ("file saved" alerts).
+- [ ] Mac: open the Drop app once and allow its notifications, so alerts say "Drop" (new, 2026-12-12).
+- [x] Restart both devices, then send one photo: everything comes back by itself.
+- [x] A big transfer with the screen locked and with Drop in the background (does Chrome pause it, and does it resume?).
+- [x] Switching networks mid-transfer (Wi-Fi → hotspot).
+- [x] A file over 2 GB (is there room for the phone's private copy, or does it fall back to *keep Drop open*?).
+- [x] File dates on the Mac match the originals (Diagnostics → File date check).
+- [x] Speed ceiling: run the speed test on `/diagnostics.html`. If the baseline is well above 12 MB/s, tune
       `chunk_size` / `parallel` (`scripts/bench`).
 - [ ] Before June 2027: Tailscale key expiry. Log in again on each device, or turn off key expiry for both
       machines in the admin console.
@@ -40,7 +51,8 @@ From [OWNER_CHECKLIST.md](OWNER_CHECKLIST.md). Record what happens there.
 
 Roughly in order of value. Nothing here has been started.
 
-1. **Mac menu bar app (Swift, ~1–2 MB, ~20–30 MB RAM).** Status, *Pair a phone* with an on-screen QR code,
+1. ~~**Mac menu bar app**~~ **Done 2026-12-12 as an on-demand app** (D-026). Left: an optional always-on menu-bar
+   icon, if ever wanted (~15–20 MB while running). Original note: status, *Pair a phone* with an on-screen QR code,
    *Open received folder*, Settings (folder, day folders), Start/Stop, Run checks, notifications named
    "Drop" instead of "Script Editor". A thin shell over the existing Python commands. Estimate 2–3 h.
    Deferred because the owner wants as few extra apps as possible.

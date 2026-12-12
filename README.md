@@ -9,10 +9,12 @@ devices.
 - **Phone:** an installable web app (PWA) in Chrome on Android, registered in the system share menu.
 - **Mac:** a small Python server (~78 MB on disk, ~12–35 MB of RAM), started at login, listening on
   `127.0.0.1` only and published *inside your own tailnet* with `tailscale serve`.
+- **Mac app (optional):** a small Drop window for status, pairing (QR on screen) and settings. It runs only
+  while its window is open (18 MB), so it costs nothing the rest of the time.
 - **Direction:** phone → Mac only. (Mac → phone: Tailscale's built-in Taildrop, see the end of this page.)
 
 **Contents:** [How it works](#how-it-works) · [Full setup, step by step](#full-setup-step-by-step) ·
-[Moving to a new Mac or phone](#moving-to-a-new-mac-or-phone) · [Daily use](#daily-use) ·
+[Moving to a new Mac or phone](#moving-to-a-new-mac-or-phone) · [Daily use](#daily-use) · [Mac app](#mac-app) ·
 [Settings](#settings-mac) · [Commands](#commands) · [Troubleshooting](#troubleshooting)
 
 More detail: [SETUP.md](SETUP.md) (setup with every click), [OWNER_CHECKLIST.md](OWNER_CHECKLIST.md)
@@ -141,8 +143,9 @@ Type the code into **Pair with your Mac** in Drop (or scan the QR). The pill at 
 
 ### 10. Test
 Gallery → pick a photo → **Share** → **Drop**. It shows **done · safe on Mac** and appears in the
-destination folder. The first time, macOS asks to allow notifications from **Script Editor** (Drop's
-notifications are sent through it): click **Allow**.
+destination folder. Open the **Drop** app once (Spotlight → Drop) and click **Allow** when macOS asks about
+notifications: "file saved" alerts then come from Drop. Until then they come from **Script Editor** (macOS
+may ask to allow that too).
 
 ### After that: nothing to run
 Drop starts at login, Tailscale starts at login, the `tailscale serve` mapping and the pairing are saved, and
@@ -236,8 +239,21 @@ Only **done** and **already on Mac** mean the file is safe on the Mac.
    anything interrupted. launchd restarts the server if it crashes. `caffeinate` keeps the Mac from idle
    sleep during transfers.
 
+## Mac app
+`scripts/install` also builds **Drop.app** into `~/Applications` (needs Apple's free Command Line Tools:
+`xcode-select --install`; no Xcode). Open it from Spotlight when you want to:
+- see whether Drop is running, what arrived recently (double-click a row to show it in Finder) and free space;
+- **Pair a Phone…** (QR code and 6-digit code on screen) or **Remove Phones…**;
+- change the received-files folder or turn day folders on/off (Drop restarts by itself to use it);
+- **Start / Stop / Restart** Drop, **Run Checks…** (the doctor) and **Open Log**.
+
+It runs only while its window is open (about 18 MB, nothing in the background) and closing the window quits
+it; the server keeps receiving files either way. The app only runs Drop's own commands, so everything it
+shows can also be done in Terminal. It is optional: without it Drop works exactly the same.
+
 ## Settings (Mac)
-Edit `~/Library/Application Support/Drop/config.toml`, then run `scripts/stop && scripts/start`:
+The Mac app changes the folder and day folders. For everything else, edit
+`~/Library/Application Support/Drop/config.toml`, then run `scripts/stop && scripts/start`:
 ```toml
 dest_root = "/Users/you/Drop"          # or "/Volumes/MyDrive/Drop" for an external drive
 day_folders = true                     # false: files go straight into dest_root (no YYYY-MM-DD/ folders)
@@ -260,7 +276,7 @@ original date (check with Diagnostics → File date check). In that case the dat
 ## Commands
 | Command | What it does |
 |---|---|
-| `scripts/install` | Install or update: Python via uv, deploy the server, login item, `tailscale serve` |
+| `scripts/install` | Install or update: Python via uv, deploy the server, login item, `tailscale serve`, the Mac app |
 | `scripts/start` / `scripts/stop` | Start or stop the server (it also starts at login) |
 | `scripts/pair` | Show a one-time pairing code and QR for the phone |
 | `scripts/unpair` | Remove all paired phones |
@@ -268,7 +284,7 @@ original date (check with Diagnostics → File date check). In that case the dat
 | `scripts/doctor` | Check Python, server, launchd, Tailscale, MagicDNS/HTTPS, serve, Funnel off, phone route; prints fixes |
 | `scripts/bench` | Speed benchmark (see docs/benchmarks). Against the real path: `DROP_TOKEN=… scripts/bench --url https://<mac>.ts.net` |
 | `scripts/test` | Run every automated test and write a report to docs/test-reports |
-| `scripts/uninstall [--purge]` | Remove the login item and serve mapping (`--purge`: also Drop's state). Received files are never deleted. |
+| `scripts/uninstall [--purge]` | Remove the login item, serve mapping and Mac app (`--purge`: also Drop's state). Received files are never deleted. |
 
 ## Troubleshooting
 | Symptom | What to do |
@@ -281,7 +297,8 @@ original date (check with Diagnostics → File date check). In that case the dat
 | Slow transfers, pill says *relayed* | Campus Wi-Fi blocks direct connections. Use the phone hotspot for big batches. |
 | "Not enough space on the Mac" | Free space, or set `dest_root` to an external drive. Then tap Retry. |
 | A file shows *needs re-share* | Share the same file to Drop again; it continues where it stopped. |
-| No Mac notifications | System Settings → Notifications → **Script Editor** → allow. |
+| No Mac notifications | Open the Drop app and click **Allow…** next to "Notifications come from Script Editor", or System Settings → Notifications → **Drop** (and **Script Editor**) → allow. |
+| The Drop app doesn't build during install | Install the Command Line Tools (`xcode-select --install`), then `scripts/install`. The server works without the app. |
 | Anything else | `scripts/doctor`, then the log `~/Library/Logs/Drop/drop.log` (JSON lines, rotated at 10 MB × 5). |
 
 ## Disk and memory footprint
@@ -290,6 +307,7 @@ original date (check with Diagnostics → File date check). In that case the dat
 | Python 3.13 (uv-managed, shared with other uv projects) | ~72 MB |
 | Deployed server (venv: starlette, uvicorn, httptools, qrcode) | ~4 MB |
 | Phone web app | ~0.2 MB |
+| Mac app (optional) | ~0.4 MB on disk; 18 MB of RAM only while its window is open |
 | **Runtime total** | **~76 MB** |
 | *Optional, development only:* `server/.venv` with pytest, httpx and Playwright, created by `scripts/test` | ~180 MB (Playwright ~160 MB); delete it any time. Tests use your installed Google Chrome, so no browser download. |
 
@@ -314,7 +332,7 @@ All requests except `health` and `pair` need `Authorization: Bearer <device toke
 
 ## Development
 - Layout: `server/` (Python package and unit tests), `web/` (PWA, no build step, vendored hash-wasm in
-  `web/vendor/`), `scripts/`, `tests/e2e/` (protocol-level fault-injection harness with a TCP fault proxy and
+  `web/vendor/`), `mac/` (the Mac app: AppKit, `mac/build.sh`), `scripts/`, `tests/e2e/` (protocol-level fault-injection harness with a TCP fault proxy and
   real disk images), `tests/browser/` (Playwright + Chrome), `docs/`.
 - Run the server from the repo: `uv run --project server python -m drop_server serve` (env `DROP_*`
   overrides any setting, e.g. `DROP_PORT=9000 DROP_DEST_ROOT=/tmp/x`).

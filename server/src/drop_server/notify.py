@@ -1,4 +1,8 @@
-"""macOS notifications via osascript (FR-15). Batch success messages are debounced; failures are immediate."""
+"""macOS notifications (FR-15). Batch success messages are debounced; failures are immediate.
+
+Delivery: through the Drop Mac app (`Drop.app --notify`), so notifications say "Drop", when it is installed
+and allowed to notify; otherwise through osascript (shown as "Script Editor"). Any failure of the first
+falls back to the second, so a notification is never lost (decision D-027)."""
 
 from __future__ import annotations
 
@@ -6,6 +10,8 @@ import asyncio
 import logging
 import os
 import subprocess
+import threading
+from pathlib import Path
 
 log = logging.getLogger("drop.notify")
 
@@ -14,6 +20,42 @@ _SCRIPT = [
     "-e", "display notification (item 2 of argv) with title (item 1 of argv)",
     "-e", "end run",
 ]
+
+
+APP_CANDIDATES = [Path.home() / "Applications" / "Drop.app", Path("/Applications/Drop.app")]
+
+
+def app_binary() -> str | None:
+    for app in APP_CANDIDATES:
+        exe = app / "Contents" / "MacOS" / "Drop"
+        if os.access(exe, os.X_OK):
+            return str(exe)
+    return None
+
+
+def deliver(title: str, message: str) -> str:
+    """Post one notification. Blocking (runs on a short-lived thread). Returns the route used."""
+    exe = app_binary()
+    if exe:
+        try:
+            rc = subprocess.run([exe, "--notify", title, message], stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=10).returncode
+            if rc == 0:
+                return "app"
+            # 2 = not decided yet, 4 = off in System Settings (macOS also records "off" when its permission
+            # banner is just closed, so it is not a reliable choice). FR-15 makes notifications a Must:
+            # fall back. To silence Drop on purpose, set notify = false in config.toml.
+            log.info("notify_app_unavailable", extra={"rc": rc})
+        except (OSError, subprocess.TimeoutExpired) as e:
+            log.warning("notify_app_failed", extra={"err": str(e)})
+    try:
+        # Arguments are passed as argv, never interpolated into AppleScript source.
+        subprocess.run(["/usr/bin/osascript", *_SCRIPT, title, message], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=10)
+        return "osascript"
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log.warning("notify_failed", extra={"err": str(e)})
+        return "none"
 
 
 class Notifier:
@@ -32,10 +74,8 @@ class Notifier:
         if not self.enabled:
             return
         try:
-            # Arguments are passed as argv, never interpolated into AppleScript source.
-            subprocess.Popen(["/usr/bin/osascript", *_SCRIPT, title, message],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except OSError as e:
+            threading.Thread(target=deliver, args=(title, message), name="drop-notify", daemon=True).start()
+        except RuntimeError as e:  # can't start a thread: never let a notification break a transfer
             log.warning("notify_failed", extra={"err": str(e)})
 
     def saved(self, name: str, path: str, already: bool = False) -> None:

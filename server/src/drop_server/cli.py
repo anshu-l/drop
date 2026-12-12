@@ -1,15 +1,21 @@
-"""Command line: `drop-server serve|pair|status|unpair|init-config`."""
+"""Command line: `drop-server serve|pair|status|unpair|init-config|config|doctor`.
+
+The Mac app (mac/) drives Drop through `status --json`, `pair --json` and `config`, so it never needs the
+repo or a second copy of the logic."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.request
 
-from . import auth, tailscale
-from .config import CONFIG_TEMPLATE, load_config
+from pathlib import Path
+
+from . import auth, storage, tailscale
+from .config import CONFIG_TEMPLATE, EDITABLE, ConfigError, load_config, set_config_value
 from .db import connect
 
 
@@ -44,6 +50,10 @@ def cmd_pair(args) -> int:
     conn.close()
     url = public_url(cfg)
     link = f"{url}/#pair={code}"
+    if args.json:
+        # Machine-readable only (the Mac app and the test harness read this line).
+        print(json.dumps({"code": code, "url": link, "address": url, "expires_in": int(cfg.pair_code_ttl)}))
+        return 0
     print()
     print("  Drop pairing")
     print("  ------------")
@@ -61,13 +71,45 @@ def cmd_pair(args) -> int:
             qr.print_ascii(invert=True)
         except Exception as e:  # pragma: no cover
             print(f"  (QR unavailable: {e})")
-    if args.json:
-        print(json.dumps({"code": code, "url": link}))
     return 0
+
+
+def status_data(cfg, with_url: bool = False) -> dict:
+    """Everything the Mac app shows, in one call."""
+    d: dict = {"port": cfg.port, "running": False}
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{cfg.port}/api/v1/health", timeout=3) as r:
+            health = json.load(r)
+        d.update(running=True, version=health.get("version"), uptime=health.get("uptime"))
+    except Exception as e:
+        d["error"] = f"{e.__class__.__name__}: {e}"
+    conn = connect(cfg.db_path)
+    try:
+        d["counts"] = {r["state"]: r["n"] for r in conn.execute(
+            "SELECT state, COUNT(*) n FROM uploads WHERE diagnostic = 0 GROUP BY state")}
+        d["recent"] = [dict(r) for r in conn.execute(
+            "SELECT name, state, size, final_path, reason, held, updated_at FROM uploads WHERE diagnostic = 0"
+            " ORDER BY updated_at DESC LIMIT 25")]
+        d["paired_devices"] = sum(1 for x in auth.list_devices(conn) if not x["revoked"])
+    finally:
+        conn.close()
+    available = storage.is_mount_available(cfg.effective_dest_volume())
+    root = Path(cfg.dest_root if available else cfg.fallback_root)
+    d["destination"] = {"available": available, "free_bytes": storage.free_bytes(root)}
+    d["config"] = {k: (str(getattr(cfg, k)) if EDITABLE[k] == "path" else getattr(cfg, k)) for k in EDITABLE}
+    d["data_dir"] = str(cfg.data_dir)
+    d["log_dir"] = str(cfg.log_dir)
+    if with_url:
+        url = public_url(cfg)
+        d["phone_url"] = url if url.startswith("https://") else None
+    return d
 
 
 def cmd_status(args) -> int:
     cfg = load_config()
+    if args.json:
+        print(json.dumps(status_data(cfg, with_url=args.url), default=str))
+        return 0
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{cfg.port}/api/v1/health", timeout=3) as r:
             health = json.load(r)
@@ -98,6 +140,30 @@ def cmd_unpair(args) -> int:
     return 0
 
 
+def cmd_config(args) -> int:
+    cfg = load_config()
+    if args.action == "get":
+        print(json.dumps({k: (str(getattr(cfg, k)) if EDITABLE[k] == "path" else getattr(cfg, k)) for k in EDITABLE}))
+        return 0
+    if args.key is None or args.value is None:
+        print(json.dumps({"ok": False, "error": "Usage: config set KEY VALUE"}))
+        return 2
+    env_key = "DROP_" + args.key.upper()
+    if env_key in os.environ:
+        # An environment variable (e.g. recorded in the login item by scripts/install) overrides
+        # config.toml, so writing the file would silently change nothing.
+        print(json.dumps({"ok": False, "error": f"{args.key} is fixed by the {env_key} setting in Drop's login "
+                          f"item. Run scripts/install again without {env_key} to change it here."}))
+        return 1
+    try:
+        set_config_value(cfg.data_dir, args.key, args.value)
+    except (ConfigError, ValueError) as e:
+        print(json.dumps({"ok": False, "error": str(e)}))
+        return 1
+    print(json.dumps({"ok": True, "restart_needed": True}))
+    return 0
+
+
 def cmd_init_config(args) -> int:
     cfg = load_config()
     p = cfg.data_dir / "config.toml"
@@ -122,7 +188,15 @@ def main(argv=None) -> int:
     s.add_argument("--no-qr", action="store_true")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_pair)
-    sub.add_parser("status", help="show server and transfer status").set_defaults(fn=cmd_status)
+    s = sub.add_parser("status", help="show server and transfer status")
+    s.add_argument("--json", action="store_true", help="machine-readable (used by the Mac app)")
+    s.add_argument("--url", action="store_true", help="with --json: also look up the phone address")
+    s.set_defaults(fn=cmd_status)
+    s = sub.add_parser("config", help="read or change a setting (JSON output, used by the Mac app)")
+    s.add_argument("action", choices=["get", "set"])
+    s.add_argument("key", nargs="?", choices=sorted(EDITABLE))
+    s.add_argument("value", nargs="?")
+    s.set_defaults(fn=cmd_config)
     sub.add_parser("unpair", help="remove all paired phones").set_defaults(fn=cmd_unpair)
     s = sub.add_parser("init-config", help="write a default config.toml")
     s.add_argument("--force", action="store_true")

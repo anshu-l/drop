@@ -37,6 +37,12 @@ M0–M2 were built together (the protocol, outbox and recovery are tightly linke
   MIT license; published at github.com/anshu-l/drop.
 - Open items and ideas: [FUTURE_WORK.md](../FUTURE_WORK.md).
 
+## 2026-12-12: Mac app
+- Owner reported every real-device check passes.
+- Built the optional Mac app (`mac/`, D-026): on-demand AppKit window over the CLI; notifications as "Drop"
+  with osascript fallback (D-027); Command Line Tools build workaround (D-028). Installed on the owner's Mac
+  and clicked through (status, checks, pairing, settings with restart, stop/start). Measured 18 MB while open.
+
 ## Not verified here (needs the owner)
 - Real phone, share sheet, Chrome background behaviour, OPFS quota, Android file dates.
 - Real Tailscale path, route direct/relayed, campus Wi-Fi vs hotspot speeds (the 70% target on the real path).

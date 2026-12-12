@@ -14,10 +14,11 @@ WhatsApp image and video, a voice note, a file with an emoji or Hindi name.
 
 ### 0. macOS notifications (do this first)
 1. Send any small file with Drop (step 2 below) and watch the top right of the Mac screen.
-2. The first time Drop notifies, macOS may ask whether to allow notifications (they come from
-   **Script Editor**, because Drop uses `osascript`). Click **Allow**. If nothing appears, open
-   **System Settings → Notifications → Script Editor** and turn on **Allow notifications**, with banners
-   or alerts.
+2. Open the **Drop** app on the Mac (Spotlight → Drop). macOS asks whether Drop may send notifications:
+   click **Allow**. Notifications then come from **Drop**. (Without that, they come from **Script Editor**
+   through `osascript`, and macOS may ask about Script Editor instead.) If nothing appears, open
+   **System Settings → Notifications → Drop** (or **Script Editor**) and turn on **Allow notifications**,
+   with banners or alerts.
 3. Send another file.
 
 **Expected:** a notification "<name> saved to ~/Drop/<date>" within about 5 seconds of the file showing

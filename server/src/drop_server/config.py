@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -127,6 +129,113 @@ def _typename(t) -> str:
         if s == name:
             return name
     return s
+
+
+# --------------------------------------------------------------------------- editing config.toml (Mac app)
+# The settings the Mac app may change. Everything else is edited by hand.
+EDITABLE = {"dest_root": "path", "fallback_root": "path", "day_folders": "bool", "missing_drive": "choice"}
+# macOS privacy protection (TCC) blocks the launchd agent from these folders (decision D-015).
+PROTECTED_DIRS = ("Desktop", "Documents", "Downloads")
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def _norm(path: Path | str) -> str:
+    """Compare paths the way APFS does: case-insensitively, and with the Data volume's alias removed."""
+    s = os.path.normpath(str(path))
+    if s.startswith("/System/Volumes/Data/"):
+        s = s[len("/System/Volumes/Data"):]
+    return s.casefold()
+
+
+def check_folder(value: str, home: Path | None = None) -> Path:
+    """A destination folder the background server can actually write to."""
+    raw = os.path.expanduser(str(value or "").strip())
+    p = Path(raw)
+    if not raw or not p.is_absolute():
+        raise ConfigError("Choose a full folder path.")
+    home = home or Path.home()
+
+    def refuse_protected(cand: Path) -> None:
+        c = _norm(cand)
+        for name in PROTECTED_DIRS:
+            prot = _norm(home / name)
+            if c == prot or c.startswith(prot + "/"):
+                raise ConfigError(f"macOS does not let background programs save into {name}. "
+                                  "Choose a folder outside Desktop, Documents and Downloads.")
+
+    # By name first: resolving a path inside a protected folder would itself trigger a macOS privacy prompt.
+    refuse_protected(p)
+    refuse_protected(Path(os.path.realpath(p)))  # a symlink elsewhere that points into one
+    if p.exists() and not p.is_dir():
+        raise ConfigError(f"{p} is a file, not a folder.")
+    # The server creates missing folders when it saves, so the nearest existing one must be writable.
+    # Exception: an external drive that is not plugged in right now (a supported state, see missing_drive).
+    near = p
+    while not near.exists() and near != near.parent:
+        near = near.parent
+    drive_missing = len(p.parts) >= 3 and p.parts[1] == "Volumes" and near == Path("/Volumes")
+    if not drive_missing and not os.access(near, os.W_OK | os.X_OK):
+        raise ConfigError(f"Drop can't write to {near}. Choose a folder you own.")
+    return p
+
+
+def _toml_value(key: str, value) -> str:
+    kind = EDITABLE[key]
+    if kind == "bool":
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        v = str(value).strip().lower()
+        if v in ("1", "true", "yes", "on"):
+            return "true"
+        if v in ("0", "false", "no", "off"):
+            return "false"
+        raise ConfigError(f"{key} must be true or false.")
+    if kind == "choice":
+        v = str(value).strip()
+        if v not in ("fallback", "hold"):
+            raise ConfigError("missing_drive must be fallback or hold.")
+        return json.dumps(v)
+    # JSON string escapes are valid TOML basic-string escapes.
+    return json.dumps(str(check_folder(value)), ensure_ascii=False)
+
+
+def set_config_value(data_dir: Path, key: str, value) -> None:
+    """Change one setting in config.toml, keeping every other line and comment. Atomic."""
+    if key not in EDITABLE:
+        raise ConfigError(f"{key} can't be changed here. Edit {Path(data_dir) / 'config.toml'} by hand.")
+    line = f"{key} = {_toml_value(key, value)}"
+    path = Path(data_dir) / "config.toml"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    pat = re.compile(rf"^\s*{re.escape(key)}\s*=")
+    out, replaced = [], False
+    for old in lines:
+        if pat.match(old):
+            if not replaced:
+                out.append(line)
+                replaced = True
+            continue
+        out.append(old)
+    if not replaced:
+        # Top-level keys must come before any [table] header, or TOML files them under that table.
+        first_table = next((i for i, x in enumerate(out) if re.match(r"^\s*\[", x)), len(out))
+        out.insert(first_table, line)
+    text = "\n".join(out) + "\n"
+    if tomllib.loads(text).get(key) is None:  # never write a file the server reads differently
+        raise ConfigError(f"Could not place {key} in {path}. Edit it by hand.")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name("config.toml.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
 
 
 CONFIG_TEMPLATE = """# Drop server configuration. Restart Drop after editing (scripts/stop && scripts/start).

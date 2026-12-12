@@ -462,3 +462,112 @@ def test_serve_summary_detects_publish_and_funnel():
     assert tailscale.serve_summary(serve, 8765)["funnel"] is True
     assert tailscale.serve_summary(serve, 9999)["published"] is False
     assert tailscale.serve_summary(None, 8765)["published"] is False
+
+
+# --------------------------------------------------------------------------- Mac app: settings and JSON CLI
+def test_set_config_value_keeps_comments_and_other_settings(tmp_path):
+    from drop_server.config import set_config_value
+
+    (tmp_path / "config.toml").write_text('# my notes\ndest_root = "/Users/x/Old"\nday_folders = true\nport = 9000\n')
+    target = tmp_path / "Anshul's phone"  # need not exist yet: Drop creates it
+    set_config_value(tmp_path, "dest_root", str(target))
+    set_config_value(tmp_path, "day_folders", "false")
+    text = (tmp_path / "config.toml").read_text()
+    assert text.startswith("# my notes\n")
+    assert f'dest_root = "{target}"' in text
+    cfg = load_config({"DROP_DATA_DIR": str(tmp_path)})
+    assert cfg.dest_root == target
+    assert cfg.day_folders is False
+    assert cfg.port == 9000
+    set_config_value(tmp_path, "missing_drive", "hold")  # appended when absent
+    assert load_config({"DROP_DATA_DIR": str(tmp_path)}).missing_drive == "hold"
+    (tmp_path / "config.toml").write_text('port = 9000\n[extra]\nx = 1\n')  # a table: insert above it
+    set_config_value(tmp_path, "day_folders", False)
+    assert load_config({"DROP_DATA_DIR": str(tmp_path)}).day_folders is False
+
+
+def test_set_config_value_refuses_bad_values(tmp_path):
+    from drop_server.config import ConfigError, check_folder, set_config_value
+
+    (tmp_path / "config.toml").write_text('dest_root = "/Users/x/Drop"\n')
+    before = (tmp_path / "config.toml").read_text()
+    home = Path.home()
+    for bad in ("relative/path", "", str(home / "Desktop"), str(home / "Documents" / "Drop"), str(home / "Downloads/x")):
+        with pytest.raises(ConfigError):
+            set_config_value(tmp_path, "dest_root", bad)
+    with pytest.raises(ConfigError):
+        set_config_value(tmp_path, "port", "1")  # not editable from the app
+    with pytest.raises(ConfigError):
+        set_config_value(tmp_path, "day_folders", "maybe")
+    with pytest.raises(ConfigError):
+        set_config_value(tmp_path, "missing_drive", "drop")
+    assert (tmp_path / "config.toml").read_text() == before
+    f = tmp_path / "afile"
+    f.write_text("x")
+    with pytest.raises(ConfigError):
+        check_folder(str(f))
+    assert check_folder("/Volumes/Ext/Drop") == Path("/Volumes/Ext/Drop")  # drive unplugged: allowed
+    for sneaky in (str(home / "desktop" / "x"), "/System/Volumes/Data" + str(home / "Desktop" / "x")):
+        with pytest.raises(ConfigError):  # same folder, other spelling (APFS ignores case)
+            check_folder(sneaky)
+    with pytest.raises(ConfigError):
+        check_folder("/System/Drop")  # not writable
+    assert not (tmp_path / "config.toml.tmp").exists()
+
+
+def test_cli_json_status_pair_and_config(tmp_path, capsys, monkeypatch):
+    from drop_server import cli
+
+    monkeypatch.setenv("DROP_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DROP_DEST_ROOT", str(tmp_path / "dest"))
+    monkeypatch.setenv("DROP_PORT", "1")  # nothing listens there
+    monkeypatch.setenv("DROP_TAILSCALE_BIN", "/nonexistent")
+    assert cli.main(["pair", "--json"]) == 0
+    pair = json.loads(capsys.readouterr().out)  # JSON only, nothing else on stdout
+    assert len(pair["code"]) == 6 and pair["url"].endswith(f"#pair={pair['code']}") and pair["expires_in"] == 600
+    assert cli.main(["status", "--json", "--url"]) == 0
+    st = json.loads(capsys.readouterr().out)
+    assert st["running"] is False and st["paired_devices"] == 0 and st["phone_url"] is None
+    assert st["config"]["dest_root"] == str(tmp_path / "dest") and st["config"]["day_folders"] is True
+    assert cli.main(["config", "set", "day_folders", "false"]) == 0
+    assert json.loads(capsys.readouterr().out)["ok"] is True
+    assert cli.main(["config", "set", "dest_root", str(tmp_path / "elsewhere")]) == 1  # DROP_DEST_ROOT wins
+    assert "DROP_DEST_ROOT" in json.loads(capsys.readouterr().out)["error"]
+    monkeypatch.delenv("DROP_DEST_ROOT")
+    assert cli.main(["config", "set", "dest_root", str(Path.home() / "Desktop")]) == 1
+    assert "Desktop" in json.loads(capsys.readouterr().out)["error"]
+    assert cli.main(["config", "get"]) == 0
+    assert json.loads(capsys.readouterr().out)["day_folders"] is False
+
+
+def test_notification_goes_through_app_and_falls_back_to_osascript(tmp_path, monkeypatch):
+    from drop_server import notify
+
+    calls = []
+    real_run = notify.subprocess.run
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd[0])
+        if cmd[0] == "/usr/bin/osascript":
+            return real_run(["/usr/bin/true"])
+        return real_run(cmd, **kw)
+
+    monkeypatch.setattr(notify.subprocess, "run", fake_run)
+    app = tmp_path / "Drop.app"
+    exe = app / "Contents" / "MacOS" / "Drop"
+    exe.parent.mkdir(parents=True)
+    monkeypatch.setattr(notify, "APP_CANDIDATES", [app])
+    assert notify.deliver("t", "m") == "osascript"  # no app binary yet
+    exe.write_text("#!/bin/sh\n[ \"$1\" = --notify ] && [ \"$2\" = t ] && [ \"$3\" = 'm; x' ] && exit 0\nexit 9\n")
+    exe.chmod(0o755)
+    calls.clear()
+    assert notify.deliver("t", "m; x") == "app"
+    assert calls == [str(exe)]
+    exe.write_text("#!/bin/sh\nexit 2\n")  # not decided yet (app never opened): fall back
+    calls.clear()
+    assert notify.deliver("t", "m") == "osascript"
+    assert calls == [str(exe), "/usr/bin/osascript"]
+    exe.write_text("#!/bin/sh\nexit 4\n")  # "off" in System Settings (or the banner was closed): still delivered
+    calls.clear()
+    assert notify.deliver("t", "m") == "osascript"
+    assert calls == [str(exe), "/usr/bin/osascript"]

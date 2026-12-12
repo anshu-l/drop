@@ -20,6 +20,7 @@ if [ -x "$PY" ] && [ -z "${DROP_SKIP_SERVE:-}" ]; then
   fi
 fi
 rm -rf "$DATA/app" && echo "Removed the deployed server copy ($DATA/app)"
+rm -rf "$HOME/Applications/Drop.app" && echo "Removed ~/Applications/Drop.app"
 if [ "$PURGE" = 1 ]; then
   rm -rf "$DATA" "${DROP_LOG_DIR:-$HOME/Library/Logs/Drop}" && echo "Deleted $DATA and logs"
 fi

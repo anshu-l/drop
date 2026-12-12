@@ -13,3 +13,4 @@ __pycache__/
 # Original PRD export lives at docs/PRD.pdf
 /Drop*.pdf
 .DS_Store
+mac/build/

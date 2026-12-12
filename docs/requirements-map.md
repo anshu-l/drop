@@ -30,7 +30,7 @@ check in `OWNER_CHECKLIST.md`, which the agent hasn't done. Test names: `e2e:` =
 | FR-16 start on login, restart on crash | Built + Owner | `scripts/install` launchd plist (KeepAlive) | Manual install round trip with a test label (launchd restarted it after `kill -9`; see progress.md) | 13 |
 | FR-17 configurable destination, external drive fallback/hold | Built + Owner | `config.py`, `_publish` hold/fallback, `_drive_watch` | e2e: destination_drive_unavailable_fallback, …_hold_then_publish, drive_unplugged_mid_upload | 17 |
 | FR-18 day folders, duplicates skipped | Built | `_place`, `delivered` index | e2e: same_file_shared_twice, early_duplicate_hint | 16 |
-| FR-19 menu-bar icon (Could) | **Not built** (D-016) | `scripts/status` instead | — | — |
+| FR-19 menu-bar icon (Could) | **Built as an on-demand Mac app** (D-016, D-026) | `mac/`, `scripts/install` | unit: cli_json_status_pair_and_config, set_config_value_*, notification_goes_through_app_* | Owner |
 
 ## Security and access
 | Req | Status | Where | Tests | Owner |

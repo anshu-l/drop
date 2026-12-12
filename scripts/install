@@ -102,6 +102,25 @@ if [ "$NO_SERVE" = 0 ]; then
     echo "    Published inside your tailnet only: https://$NAME/  (never Funnel)"
   fi
 fi
+echo "==> Mac app (~/Applications/Drop.app)"
+# Optional window for status, pairing and settings. Drop works without it, so a failed build only warns.
+APPS="$HOME/Applications"
+mkdir -p "$APPS"
+BUILD_LOG="$DATA_DIR/mac-build.log"
+# /usr/bin/swiftc exists even without the Command Line Tools (it is a stub that offers to install them),
+# so ask xcode-select whether a developer toolchain is really there.
+if ! xcode-select -p >/dev/null 2>&1; then
+  echo "    Skipped: Apple's Command Line Tools are missing. To get the app: xcode-select --install, then scripts/install."
+elif "$DROP_ROOT/mac/build.sh" "$APP_DIR/mac-build" >"$BUILD_LOG" 2>&1; then
+  rm -rf "$APPS/Drop.app.new" && cp -R "$APP_DIR/mac-build/Drop.app" "$APPS/Drop.app.new"
+  rm -rf "$APPS/Drop.app" && mv "$APPS/Drop.app.new" "$APPS/Drop.app"
+  rm -rf "$APP_DIR/mac-build" "$BUILD_LOG"
+  echo "    Installed. Open Drop from Spotlight or ~/Applications (it runs only while its window is open)."
+else
+  rm -rf "$APP_DIR/mac-build"
+  echo "    WARNING: the Mac app did not build (the server is installed and running). Log: $BUILD_LOG" >&2
+fi
+
 echo
 echo "After updating the code (git pull), run scripts/install again to redeploy."
 echo "Next: run scripts/doctor, then scripts/pair and follow SETUP.md to install Drop on the phone."

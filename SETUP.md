@@ -66,8 +66,9 @@ To remove all paired phones later: `scripts/unpair`.
 ## 6. Send a test file
 1. In Gallery, pick a photo → **Share** → **Drop**. (If Drop isn't in the share sheet, tap **More**; you can
    pin it.)
-2. The photo shows **done · safe on Mac**, and a Mac notification appears. The first time, macOS may ask
-   to allow notifications from **Script Editor**. Click **Allow** (see OWNER_CHECKLIST step 0).
+2. The photo shows **done · safe on Mac**, and a Mac notification appears. Open the **Drop** app on the Mac
+   once (Spotlight → Drop) and click **Allow** when macOS asks about notifications; until then they come
+   from **Script Editor**, which macOS may also ask about (see OWNER_CHECKLIST step 0).
 3. Find it in `~/Drop/<today>/`.
 
 ## 7. Run the owner checklist
