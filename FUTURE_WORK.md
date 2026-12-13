@@ -1,7 +1,15 @@
 # Future work
 
 What changed after the first release, what still needs checking on real devices, and ideas for later.
-Newest first. Design decisions are in [docs/decisions.md](docs/decisions.md) (D-022 to D-025).
+Newest first. Design decisions are in [docs/decisions.md](docs/decisions.md) (D-022 to D-029).
+
+## Self-contained Drop.app (2026-12-13)
+
+| Change | Why | Decision |
+|---|---|---|
+| Drop.app carries its own Python, the server and the phone app (64 MB). The login agent runs the app's Python; the old copy in Application Support is removed. | Daily use and setup need no Terminal, uv or repository; nothing outside the app can break Drop. | D-029 |
+| **Set Up Drop** and **Drop → Uninstall Drop…** in the app (also `drop_server setup` / `uninstall`, used by the scripts). The app repairs its login item by itself if it was moved. | A new Mac only needs a copy of Drop.app. | D-029 |
+| `scripts/test` also builds Drop.app and checks its signature and bundled server. | A broken bundle is caught before it is installed. | D-029 |
 
 ## Mac app (2026-12-12)
 
@@ -36,7 +44,9 @@ on the real devices works; the items are ticked on that report.
 - [x] The diagrams on the GitHub README render (Mermaid; not previewed before pushing).
 - [x] Phone: Tailscale set to **Always-on VPN**, so Drop works after a phone restart.
 - [x] Mac: notifications from **Script Editor** allowed ("file saved" alerts).
-- [ ] Mac: open the Drop app once and allow its notifications, so alerts say "Drop" (new, 2026-12-12).
+- [x] Mac: open the Drop app once and allow its notifications, so alerts say "Drop" (allowed 2026-12-12).
+- [ ] After the next Mac restart or login: Drop starts by itself from Drop.app (1.2.0 changed the login item;
+      checked with launchctl, not yet across a real login).
 - [x] Restart both devices, then send one photo: everything comes back by itself.
 - [x] A big transfer with the screen locked and with Drop in the background (does Chrome pause it, and does it resume?).
 - [x] Switching networks mid-transfer (Wi-Fi → hotspot).
@@ -61,9 +71,9 @@ Roughly in order of value. Nothing here has been started.
    open (no push service). Until then, use Taildrop (see README).
 3. **One folder per phone.** Each paired phone gets its own destination folder automatically
    ("Anshul's phone", "Mom's phone").
-4. **A Drop.app for others.** Python bundled inside the app, a `.dmg`, auto-update, and signing and
-   notarization (needs an Apple Developer account, $99/year) so macOS doesn't warn about an unidentified
-   developer. Estimate 2–3 h on top of the menu bar app.
+4. **A Drop.app for others.** Python inside the app is done (D-029). Left: signing and notarization (needs
+   an Apple Developer account, $99/year) so macOS doesn't warn about an unidentified developer, a `.dmg` or a
+   GitHub release to download, auto-update, and an Intel build.
 5. **For non-technical users** (only if Drop is to be shared widely):
    - A same-Wi-Fi mode that needs no Tailscale account.
    - An Android Play Store app (a wrapper around the PWA, $25 one-time).

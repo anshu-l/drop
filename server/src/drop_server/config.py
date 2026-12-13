@@ -5,12 +5,21 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 APP_SUPPORT = Path.home() / "Library" / "Application Support" / "Drop"
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _default_web_dir() -> Path:
+    # From the repo: <repo>/web. Inside Drop.app: Resources/runtime/web, next to the app's Python.
+    repo = REPO_ROOT / "web"
+    if (repo / "index.html").is_file():
+        return repo
+    return Path(sys.prefix).parent / "web"
 
 MiB = 1024 * 1024
 
@@ -21,7 +30,7 @@ class Config:
     port: int = 8765
     data_dir: Path = APP_SUPPORT
     log_dir: Path = Path.home() / "Library" / "Logs" / "Drop"
-    web_dir: Path = REPO_ROOT / "web"
+    web_dir: Path = field(default_factory=_default_web_dir)
     # Where finished files go: <dest_root>/YYYY-MM-DD/<name>
     dest_root: Path = Path.home() / "Drop"
     # True: <dest_root>/YYYY-MM-DD/<name>. False: every file straight into <dest_root>/<name>.

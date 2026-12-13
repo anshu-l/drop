@@ -22,6 +22,22 @@ fi
 printf '```\n\n## Server unit, end-to-end fault-injection and browser tests (pytest)\n```\n' >> "$REPORT"
 "$UV" run --project server pytest -q -rA ${ARGS[@]+"${ARGS[@]}"} 2>&1 | grep -E '^(PASSED|FAILED|ERROR|SKIPPED)|passed|failed' >> "$REPORT" || status=1
 echo '```' >> "$REPORT"
-tail -n 3 "$REPORT"
+# The Mac app: bundled Python complete (build.sh imports every module the server needs), signature valid.
+printf '\n## Mac app build (mac/build.sh: bundled Python and server, signature)\n```\n' >> "$REPORT"
+if xcode-select -p >/dev/null 2>&1; then
+  T="$(mktemp -d)"
+  if "$DROP_ROOT/mac/build.sh" "$T/out" >"$T/build.log" 2>&1 && codesign --verify --deep --strict "$T/out/Drop.app" \
+     && "$T/out/Drop.app/Contents/Resources/runtime/python/bin/python3" -I -B -m drop_server --help >/dev/null \
+     && codesign --verify --deep --strict "$T/out/Drop.app"; then
+    echo "PASSED Drop.app builds, runs its own server code and stays signed ($(du -sh "$T/out/Drop.app" | cut -f1 | tr -d " "))" >> "$REPORT"
+  else
+    echo "FAILED Drop.app build" >> "$REPORT"; tail -n 20 "$T/build.log" >> "$REPORT"; status=1
+  fi
+  rm -rf "$T"
+else
+  echo "Command Line Tools not installed: skipped" >> "$REPORT"
+fi
+echo '```' >> "$REPORT"
+tail -n 6 "$REPORT"
 echo "Report: $REPORT"
 exit $status

@@ -4,8 +4,8 @@ These checks can't be automated from the build machine (real share menu, real An
 campus network, Tailscale). Nothing here has been marked as passed by the agent. Fill in **What happened**
 and keep the file in the repo. If a step fails, note it and tell the agent; the fallback is already built in.
 
-Before you start: finish `SETUP.md` (Tailscale on both devices, `scripts/install`, Drop installed on the
-phone, paired). Keep `scripts/status` and `tail -f ~/Library/Logs/Drop/drop.log` open on the Mac if you like.
+Before you start: finish `SETUP.md` (Tailscale on both devices, Drop.app set up, Drop installed on the
+phone, paired). Keep the Drop app's window (recent transfers) or **Open Log** open on the Mac if you like.
 
 Useful test files on the phone: a photo, a 500 MB+ video, a 2 GB+ video (record one in 4K), a PDF, a
 WhatsApp image and video, a voice note, a file with an emoji or Hindi name.
@@ -115,11 +115,11 @@ tapping the status pill), it uploads.
 
 ### 11. Mac asleep / lid closed / server stopped
 1. Close the Mac's lid. On the phone, share a photo. Wait 1 minute, then open the lid and log in.
-2. On the Mac run `scripts/stop`. Share a photo. Then run `scripts/start`.
+2. In the Drop app click **Stop**. Share a photo. Then click **Start**.
 
 **Expected:** (1) Drop says the Mac isn't answering (asleep or offline), then uploads after the Mac wakes.
 (2) Drop says "The Mac is reachable, but the Drop server is not running", then uploads after
-`scripts/start`.
+**Start**.
 **What happened:**
 
 ### 12. Mac stays awake during a long transfer (FR-22)
@@ -134,7 +134,7 @@ disappears about a minute after it ends. The Mac doesn't sleep mid-transfer.
 ### 13. Server restart and crash recovery (FR-16)
 1. Share a 1 GB+ video. At about 40%, run on the Mac:
    `kill -9 $(launchctl print gui/$(id -u)/com.drop.server | awk '/pid =/{print $3}')`.
-2. Log out of macOS and back in (or reboot) and check that Drop is running (`scripts/status`).
+2. Log out of macOS and back in (or reboot) and check that Drop is running (open the Drop app).
 
 **Expected:** (1) the phone shows paused for a few seconds; launchd restarts Drop; the upload continues from
 about 40%. (2) Drop is running after login without you doing anything.
@@ -167,8 +167,7 @@ already on Mac. The list shows each one's state. The Mac shows one batch notific
 **What happened:**
 
 ### 17. External drive (only if you use one)
-1. Set `dest_root = "/Volumes/<Drive>/Drop"` in `~/Library/Application Support/Drop/config.toml`, then
-   run `scripts/stop && scripts/start`. Share a file: it lands on the drive.
+1. In the Drop app click **Change…** and choose a folder on the drive (e.g. `/Volumes/<Drive>/Drop`). Share a file: it lands on the drive.
 2. Eject the drive. Share a file.
 
 **Expected:** (1) the file is on the drive. (2) The phone says the destination drive is not connected, and

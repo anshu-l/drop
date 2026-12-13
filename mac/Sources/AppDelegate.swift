@@ -13,6 +13,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
     private let spinner = NSProgressIndicator()
     private lazy var startStop = button("Stop", #selector(toggleServer))
     private lazy var restartButton = button("Restart", #selector(restartServer))
+    // Set up (first run, or the login agent runs another copy of Drop)
+    private let setupNote = label("", color: .secondaryLabelColor)
+    private lazy var setupButton = button("Set Up Drop", #selector(setUpClicked))
+    private lazy var setupRow = row([setupNote, setupButton])
     // Phone
     private let address = label("")
     private let paired = label("", color: .secondaryLabelColor)
@@ -45,6 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
     private var pairing = false
     private var statusProblem: String?
     private var textSheet: TextSheet?
+    private var autoSetupTried = false
+    private var uninstalled = false
 
     // MARK: - Life cycle
 
@@ -56,6 +62,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
         table.sizeToFit()  // fit the columns to the visible width
         NSApp.activate(ignoringOtherApps: true)
         Notify.requestPermission()
+        // Once now as well: macOS may open the app behind the front app, and it must not wait for a click
+        // to show its state or to repair its login item.
+        refresh(withURL: true)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
@@ -71,6 +80,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
     func applicationDidResignActive(_ note: Notification) {
         timer?.invalidate()
         timer = nil
+    }
+
+    /// Everything the window would show, in order, with the real status (used by `Drop --describe`).
+    func describe() -> String {
+        buildMenu()
+        buildWindow()
+        let r = Runner.dropSync(["status", "--json", "--url"])
+        if r.ok, let st = try? JSONDecoder().decode(StatusInfo.self, from: Data(r.out.utf8)) {
+            status = st
+            phoneURL = st.phone_url
+        } else {
+            statusProblem = String(r.message.prefix(300))
+        }
+        render()
+        var lines: [String] = []
+        func walk(_ v: NSView) {
+            if v.isHidden { return }
+            if let b = v as? NSButton {
+                lines.append("[\(b.title)]\(b.isEnabled ? "" : " (disabled)")\(b.state == .on && b.title.contains("folder") ? " ✓" : "")")
+                return
+            } else if let t = v as? NSTextField, !t.stringValue.isEmpty {
+                lines.append(t.stringValue)
+            } else if v is NSScrollView {
+                lines.append("<table: \(status?.recent.count ?? 0) rows>")
+                return
+            }
+            v.subviews.forEach(walk)
+        }
+        if let c = window.contentView { walk(c) }
+        let menu = NSApp.mainMenu?.items.first?.submenu?.items.map(\.title).filter { !$0.isEmpty } ?? []
+        lines.append("menu: " + menu.joined(separator: ", "))
+        lines.append("setup: \(Paths.setup)  in Applications: \(Paths.inApplications)")
+        return lines.joined(separator: "\n")
     }
 
     // MARK: - Building the UI
@@ -163,7 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
                            size: 11, color: .tertiaryLabelColor)
 
         let stack = NSStackView(views: [
-            statusRow, notifRow, separator(),
+            statusRow, setupRow, notifRow, separator(),
             header("Phone"), flexible(address), flexible(paired), phoneRow, separator(),
             header("Received files"), folderRow, flexible(folderNote, truncate: .byWordWrapping), dayFolders, separator(),
             row([header("Recent transfers"), flexible(summary, truncate: .byTruncatingTail)]), scroll, empty,
@@ -187,7 +229,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
             stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
         ]
         // Full-width rows (minus the insets).
-        for v in [statusRow, folderRow, scroll, folderNote, address, paired, bottomRow] as [NSView] {
+        setupNote.lineBreakMode = .byWordWrapping
+        setupNote.maximumNumberOfLines = 3
+        setupNote.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        setupNote.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        for v in [statusRow, setupRow, folderRow, scroll, folderNote, address, paired, bottomRow] as [NSView] {
             cons.append(v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40))
         }
         for v in stack.arrangedSubviews where v is NSBox {
@@ -209,6 +255,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
         appMenu.addItem(withTitle: "About Drop", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide Drop", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Uninstall Drop…", action: #selector(uninstallDrop), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Drop", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
@@ -235,8 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
     @objc private func refreshNow() { refresh(withURL: true) }
 
     private func refresh(withURL: Bool) {
-        guard !busy else { return }
-        guard Paths.installed else { status = nil; render(); return }
+        guard !busy, !uninstalled else { return }
         if refreshing {
             refreshQueued = (refreshQueued ?? false) || withURL
             return
@@ -264,17 +310,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
             }
             if self.status != nil { self.statusProblem = nil }
             self.render()
+            self.maybeAutoSetup()
         }
     }
 
+    /// Repair without asking when the login agent can't work as it is: it runs a copy of Drop that is gone
+    /// (the app was moved), or the server copy Drop 1.0-1.1 installed (wait for a transfer to finish first).
+    private func maybeAutoSetup() {
+        guard !autoSetupTried, !busy, !uninstalled, Paths.inApplications else { return }
+        switch Paths.setup {
+        case .gone: break
+        case .oldVersion:
+            guard let st = status, st.active == 0 else { return }
+        default: return
+        }
+        autoSetupTried = true
+        runSetup(auto: true)
+    }
+
     private func render() {
-        let installed = Paths.installed
+        let setup = Paths.setup
+        let installed = setup != .notSetUp
         let st = status
         let running = st?.running ?? false
-        if !installed {
+        renderSetup(setup)
+        if !installed && !running {
             dot.textColor = .systemOrange
-            headline.stringValue = "Drop is not installed on this Mac"
-            detail.stringValue = "In Terminal, in the drop folder, run: scripts/install"
+            headline.stringValue = "Drop isn't set up on this Mac yet"
+            detail.stringValue = "Click Set Up Drop below."
         } else if st == nil {
             dot.textColor = .systemOrange
             headline.stringValue = statusProblem == nil ? "Checking Drop…" : "Drop's status is unknown"
@@ -332,6 +395,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
         let rows = st?.recent.count ?? 0
         empty.isHidden = rows > 0 || st == nil
         table.reloadData()
+    }
+
+    private func renderSetup(_ setup: SetupState) {
+        setupRow.isHidden = setup == .ok
+        setupButton.isHidden = !Paths.inApplications
+        setupButton.isEnabled = !busy
+        guard Paths.inApplications else {
+            setupNote.stringValue = "Move Drop into your Applications folder, then open it from there to set it up."
+            return
+        }
+        switch setup {
+        case .ok: setupNote.stringValue = ""
+        case .notSetUp:
+            setupNote.stringValue = "Set Up Drop starts Drop now and at every login, and makes it reachable from "
+                + "your phone through Tailscale."
+        case .oldVersion:
+            setupNote.stringValue = (status?.active ?? 0) > 0
+                ? "Drop finishes updating when the current transfer is done."
+                : "Drop is moving its server into this app (a few seconds)."
+        case .gone(let p):
+            setupNote.stringValue = "Drop was set up from a copy that is no longer there (\(Paths.appPath(p))). "
+                + "Set Up Drop to use this one."
+        case .otherCopy(let p):
+            setupNote.stringValue = "Drop starts at login from another copy: \(p). Set Up Drop to use this one."
+        }
     }
 
     private func countsText(_ c: [String: Int]) -> String {
@@ -430,6 +518,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
         let p = port
         work(message) {
             ServerControl.restartAndWait(port: p).map { "\($0)\n\nSee the log (Open Log) or run the checks." }
+        }
+    }
+
+    @objc private func setUpClicked() { runSetup(auto: false) }
+
+    private func runSetup(auto: Bool) {
+        work(auto ? "Updating Drop's login item…" : "Setting up Drop…") {
+            let r = Runner.dropSync(["setup", "--json"])
+            guard let res = try? JSONDecoder().decode(SetupResult.self, from: Data(r.out.utf8)) else {
+                return "Set Up did not finish: \(r.message)"
+            }
+            guard res.ok else { return "Set Up did not finish: \(res.error ?? r.message)" }
+            if let s = res.serve, s != "ok" {
+                return "Drop is running and starts at every login, but the phone can't reach it yet: \(s)"
+            }
+            return nil
+        }
+    }
+
+    @objc private func uninstallDrop() {
+        let a = NSAlert()
+        a.messageText = "Uninstall Drop?"
+        a.informativeText = "Drop stops, no longer starts at login and is removed from Tailscale, and this app "
+            + "moves to the Trash. Files you received stay where they are."
+        a.addButton(withTitle: "Uninstall")
+        a.addButton(withTitle: "Cancel")
+        a.showsSuppressionButton = true
+        a.suppressionButton?.title = "Also delete pairing, history, settings and logs"
+        a.suppressionButton?.state = .off
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let purge = a.suppressionButton?.state == .on
+        timer?.invalidate()
+        uninstalled = true  // no more status reads: they would recreate the data that purge deleted
+        generation += 1
+        setBusy(true, "Uninstalling…")
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r = Runner.dropSync(["uninstall", "--json"] + (purge ? ["--purge"] : []))
+            DispatchQueue.main.async {
+                self.setBusy(false)
+                guard r.ok else {
+                    self.uninstalled = false
+                    self.alert("Uninstall did not finish", r.message)
+                    return
+                }
+                NSWorkspace.shared.recycle([Bundle.main.bundleURL]) { _, error in
+                    DispatchQueue.main.async {
+                        if error != nil {
+                            let done = NSAlert()
+                            done.messageText = "Drop is uninstalled"
+                            done.informativeText = "Drag Drop.app to the Trash to finish."
+                            done.runModal()
+                        }
+                        NSApp.terminate(nil)
+                    }
+                }
+            }
         }
     }
 

@@ -43,6 +43,12 @@ M0–M2 were built together (the protocol, outbox and recovery are tightly linke
   with osascript fallback (D-027); Command Line Tools build workaround (D-028). Installed on the owner's Mac
   and clicked through (status, checks, pairing, settings with restart, stop/start). Measured 18 MB while open.
 
+## 2026-12-13: Self-contained Drop.app (1.2.0)
+- Drop.app now carries its own Python, the server and the phone app (D-029); Set Up Drop, automatic repair of
+  a moved app, and Uninstall Drop… in the app; `drop_server setup` / `uninstall` shared with the scripts.
+- On the owner's Mac: switched the running server to the app, tested automatic repair, uninstall + set up
+  from scratch (pairing, folder and address kept), Run Checks all ✔.
+
 ## Not verified here (needs the owner)
 - Real phone, share sheet, Chrome background behaviour, OPFS quota, Android file dates.
 - Real Tailscale path, route direct/relayed, campus Wi-Fi vs hotspot speeds (the 70% target on the real path).

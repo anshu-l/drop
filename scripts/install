@@ -1,126 +1,54 @@
 #!/usr/bin/env bash
-# One-command install: Python (via uv), dependencies, config, launchd login agent, tailscale serve.
-#   scripts/install              # normal install
+# Build Drop.app (its own Python, the server and the phone app inside), put it in ~/Applications and set it
+# up: config, login agent, tailscale serve. The last step is the app's "Set Up Drop" (decision D-029).
+# Also the way to update after changing the code.
+#   scripts/install              # install or update
 #   scripts/install --no-serve   # skip `tailscale serve` (e.g. Tailscale not set up yet)
 source "$(dirname "$0")/_common.sh"
 NO_SERVE=0
 for a in "$@"; do [ "$a" = "--no-serve" ] && NO_SERVE=1; done
+# /usr/bin/swiftc exists even without the Command Line Tools (a stub that offers to install them), so ask
+# xcode-select whether a developer toolchain is really there.
+if ! xcode-select -p >/dev/null 2>&1; then
+  echo "Apple's Command Line Tools are needed to build Drop. Run: xcode-select --install, then scripts/install." >&2
+  exit 1
+fi
+BUILD="$(mktemp -d)"
+trap 'rm -rf "$BUILD"' EXIT
 
-echo "==> Python 3.13 (uv-managed)"
-"$UV" python install 3.13 >/dev/null
-# The login agent runs a deployed copy outside the repo: macOS blocks background processes from reading
-# ~/Desktop, ~/Documents and ~/Downloads (privacy protection), where this repo may live. See decisions D-015.
-DATA_DIR="${DROP_DATA_DIR:-$HOME/Library/Application Support/Drop}"
-APP_DIR="$DATA_DIR/app"
-echo "==> Deploying the server to $APP_DIR"
-mkdir -p "$APP_DIR"
-UV_PROJECT_ENVIRONMENT="$APP_DIR/venv" "$UV" sync --project "$SERVER_DIR" --no-dev --no-editable --reinstall-package drop-server --frozen --quiet 2>/dev/null \
-  || UV_PROJECT_ENVIRONMENT="$APP_DIR/venv" "$UV" sync --project "$SERVER_DIR" --no-dev --no-editable --reinstall-package drop-server --quiet
-# Fail loudly if the deployed package is not exactly the source (e.g. a stale cached wheel).
-SITE=$(echo "$APP_DIR"/venv/lib/python3*/site-packages/drop_server)
-for f in "$SERVER_DIR"/src/drop_server/*.py; do
-  if ! cmp -s "$f" "$SITE/$(basename "$f")"; then
-    echo "    Deployed code differs from source ($(basename "$f")). Aborting; nothing was restarted." >&2
-    exit 1
-  fi
-done
-rm -rf "$APP_DIR/web.new" && cp -R "$DROP_ROOT/web" "$APP_DIR/web.new" && rm -rf "$APP_DIR/web" && mv "$APP_DIR/web.new" "$APP_DIR/web"
-rm -rf "$APP_DIR/web/tests"
-PY="$APP_DIR/venv/bin/python"
-export DROP_WEB_DIR="$APP_DIR/web"
-
-echo "==> Config"
-"$PY" -m drop_server init-config
-PORT="$("$PY" -c 'from drop_server.config import load_config; print(load_config().port)')"
-LOG_DIR="$("$PY" -c 'from drop_server.config import load_config; print(load_config().log_dir)')"
-mkdir -p "$LOG_DIR" "$HOME/Library/LaunchAgents"
-
-echo "==> Login agent ($LABEL)"
-ENV_XML=""
-for v in $(env | grep -o '^DROP_[A-Z_]*' | grep -v DROP_LAUNCHD_LABEL || true); do
-  val="$(printf '%s' "${!v}" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')"
-  ENV_XML="$ENV_XML    <key>$v</key><string>$val</string>"$'\n'
-done
-cat > "$PLIST" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>$LABEL</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>$PY</string><string>-m</string><string>drop_server</string><string>serve</string><string>--quiet</string>
-  </array>
-  <key>WorkingDirectory</key><string>$DATA_DIR</string>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>ThrottleInterval</key><integer>5</integer>
-  <key>ProcessType</key><string>Interactive</string>
-  <key>LowPriorityIO</key><false/>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin</string>
-$ENV_XML  </dict>
-  <key>StandardOutPath</key><string>$LOG_DIR/launchd.out.log</string>
-  <key>StandardErrorPath</key><string>$LOG_DIR/launchd.err.log</string>
-</dict>
-</plist>
-PLIST
-launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-# bootout returns before the old instance has stopped; bootstrapping too early fails with
-# "Bootstrap failed: 5: Input/output error". Wait for it to unload, then retry a few times.
-for i in $(seq 1 50); do
-  launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || break
-  sleep 0.2
-done
-for i in 1 2 3 4 5; do
-  launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null && break
-  [ "$i" = 5 ] && { launchctl bootstrap "gui/$(id -u)" "$PLIST"; exit 1; }
-  sleep 1
-done
-for i in $(seq 1 50); do
-  if curl -fsS "http://127.0.0.1:$PORT/api/v1/health" >/dev/null 2>&1; then break; fi
-  sleep 0.2
-done
-if curl -fsS "http://127.0.0.1:$PORT/api/v1/health" >/dev/null 2>&1; then
-  echo "    Drop is running on 127.0.0.1:$PORT and starts at every login."
-else
-  echo "    Drop did not start. See $LOG_DIR/launchd.err.log" >&2
+echo "==> Building Drop.app"
+if ! "$DROP_ROOT/mac/build.sh" "$BUILD/out" >"$BUILD/build.log" 2>&1; then
+  cat "$BUILD/build.log" >&2
+  echo "    The build failed. Nothing was changed." >&2
   exit 1
 fi
 
-if [ "$NO_SERVE" = 0 ]; then
-  echo "==> tailscale serve (tailnet-only HTTPS)"
-  TS="$("$PY" -c 'from drop_server.tailscale import find_cli; print(find_cli() or "")')"
-  if [ -z "$TS" ]; then
-    echo "    Tailscale is not installed yet. Follow SETUP.md step 1, then run scripts/install again."
-  elif ! "$TS" status >/dev/null 2>&1; then
-    echo "    Tailscale is not connected. Open the Tailscale app, sign in, then run scripts/install again."
-  else
-    "$TS" serve --bg --https=443 "http://127.0.0.1:$PORT" >/dev/null
-    NAME="$("$TS" status --json | "$PY" -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')"
-    echo "    Published inside your tailnet only: https://$NAME/  (never Funnel)"
-  fi
-fi
-echo "==> Mac app (~/Applications/Drop.app)"
-# Optional window for status, pairing and settings. Drop works without it, so a failed build only warns.
 APPS="$HOME/Applications"
+APP="$APPS/Drop.app"
+echo "==> Installing $APP"
 mkdir -p "$APPS"
-BUILD_LOG="$DATA_DIR/mac-build.log"
-# /usr/bin/swiftc exists even without the Command Line Tools (it is a stub that offers to install them),
-# so ask xcode-select whether a developer toolchain is really there.
-if ! xcode-select -p >/dev/null 2>&1; then
-  echo "    Skipped: Apple's Command Line Tools are missing. To get the app: xcode-select --install, then scripts/install."
-elif "$DROP_ROOT/mac/build.sh" "$APP_DIR/mac-build" >"$BUILD_LOG" 2>&1; then
-  rm -rf "$APPS/Drop.app.new" && cp -R "$APP_DIR/mac-build/Drop.app" "$APPS/Drop.app.new"
-  rm -rf "$APPS/Drop.app" && mv "$APPS/Drop.app.new" "$APPS/Drop.app"
-  rm -rf "$APP_DIR/mac-build" "$BUILD_LOG"
-  echo "    Installed. Open Drop from Spotlight or ~/Applications (it runs only while its window is open)."
-else
-  rm -rf "$APP_DIR/mac-build"
-  echo "    WARNING: the Mac app did not build (the server is installed and running). Log: $BUILD_LOG" >&2
-fi
+osascript -e 'if application id "io.github.anshu-l.drop" is running then tell application id "io.github.anshu-l.drop" to quit' \
+  >/dev/null 2>&1 || true
+# The running server keeps using the old copy's files until setup restarts it, so keep them until then.
+rm -rf "$APPS/Drop.app.old"
+[ -d "$APP" ] && mv "$APP" "$APPS/Drop.app.old"
+mv "$BUILD/out/Drop.app" "$APP"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" \
+  >/dev/null 2>&1 || true
 
+echo "==> Setting up (config, login agent, tailscale serve)"
+ARGS=()
+[ "$NO_SERVE" = 1 ] && ARGS+=(--no-serve)
+if ! "$APP/Contents/Resources/runtime/python/bin/python3" -I -B -m drop_server setup ${ARGS[@]+"${ARGS[@]}"}; then
+  echo "    Setup did not finish (see above). Open Drop and click Set Up Drop, or run scripts/doctor." >&2
+  rm -rf "$APPS/Drop.app.old"
+  exit 1
+fi
+rm -rf "$APPS/Drop.app.old"
+PY="$APP/Contents/Resources/runtime/python/bin/python3"
+PAIRED="$("$PY" -I -B -m drop_server status --json 2>/dev/null | "$PY" -I -B -c 'import json,sys; print(json.load(sys.stdin)["paired_devices"])' 2>/dev/null || echo 0)"
 echo
-echo "After updating the code (git pull), run scripts/install again to redeploy."
-echo "Next: run scripts/doctor, then scripts/pair and follow SETUP.md to install Drop on the phone."
+echo "Installed. Open Drop from Spotlight or ~/Applications (the window runs only while it is open)."
+if [ "$PAIRED" = 0 ]; then
+  echo "Next: in Drop, click Pair a Phone… and follow SETUP.md to install Drop on the phone."
+fi

@@ -8,6 +8,13 @@ if let i = args.firstIndex(of: "--notify") {
     exit(Notify.post(title: args[i + 1], body: args[i + 2]))
 }
 
+// `Drop --describe`: build the window off screen with the real status and print what it shows (for tests).
+if args.contains("--describe") {
+    _ = NSApplication.shared
+    print(AppDelegate().describe())
+    exit(0)
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

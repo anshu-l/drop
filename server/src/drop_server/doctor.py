@@ -1,20 +1,18 @@
-"""`scripts/doctor`: check the whole setup and print a fix for every problem."""
+"""Run Checks (the Mac app) and `scripts/doctor`: check the whole setup and print a fix for every problem."""
 
 from __future__ import annotations
 
 import json
 import os
 import platform
-import shutil
 import subprocess
 import sys
 import urllib.request
 from pathlib import Path
 
-from . import storage, tailscale
+from . import service, storage, tailscale
 from .config import load_config
 
-LABEL = os.environ.get("DROP_LAUNCHD_LABEL", "com.drop.server")
 OK, WARN, FAIL = "ok", "warn", "FAIL"
 
 
@@ -39,13 +37,18 @@ class Report:
         return 1 if fails else 0
 
 
+def _where(python: str) -> str:
+    for p in Path(python).parents:
+        if p.suffix == ".app":
+            return str(p)
+    return python
+
+
 def check(rep: Report) -> None:
     cfg = load_config()
-    # Python and uv
+    # Python (inside Drop.app since 1.2; uv is only needed to build Drop from source)
     rep.add(OK if sys.version_info >= (3, 12) else FAIL, "Python", platform.python_version(),
-            "Run: uv python install 3.13 && scripts/install")
-    rep.add(OK if shutil.which("uv") else WARN, "uv", shutil.which("uv") or "not on PATH",
-            "Install uv: curl -LsSf https://astral.sh/uv/install.sh | sh")
+            "Reinstall Drop (scripts/install)")
     # Server
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{cfg.port}/api/v1/health", timeout=3) as r:
@@ -53,14 +56,19 @@ def check(rep: Report) -> None:
         rep.add(OK, "Drop server", f"running on 127.0.0.1:{cfg.port} (v{h.get('version')})")
     except Exception as e:
         rep.add(FAIL, "Drop server", f"not answering on 127.0.0.1:{cfg.port} ({e.__class__.__name__})",
-                "Start it: scripts/start   (logs: ~/Library/Logs/Drop/drop.log)")
-    plist = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
-    if plist.exists():
-        out = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{LABEL}"], capture_output=True, text=True)
-        rep.add(OK if out.returncode == 0 else WARN, "Start at login (launchd)",
-                "loaded" if out.returncode == 0 else "installed but not loaded", "Run: scripts/start")
+                "In the Drop app: Start (logs: ~/Library/Logs/Drop/drop.log)")
+    plist = service.read_plist()
+    agent = service.agent_python(plist)
+    if plist is None:
+        rep.add(WARN, "Start at login (launchd)", "not set up", "In the Drop app: Set Up Drop")
+    elif not agent or not os.access(agent, os.X_OK):
+        rep.add(FAIL, "Start at login (launchd)", f"runs a copy of Drop that is gone ({agent})",
+                "Open the Drop app: it repairs this (or click Set Up Drop)")
     else:
-        rep.add(WARN, "Start at login (launchd)", "not installed", "Run: scripts/install")
+        out = subprocess.run(["launchctl", "print", service.service()], capture_output=True, text=True)
+        rep.add(OK if out.returncode == 0 else WARN, "Start at login (launchd)",
+                ("loaded" if out.returncode == 0 else "set up but stopped") + f" ({_where(agent)})",
+                "In the Drop app: Start")
     # Disk
     root = Path(cfg.dest_root)
     vol = cfg.effective_dest_volume()
@@ -93,7 +101,7 @@ def check(rep: Report) -> None:
         rep.add(OK, "MagicDNS name", dns)
     if not info.get("cert_domains"):
         rep.add(FAIL, "HTTPS certificates", "not enabled for this tailnet",
-                "Admin console → DNS → enable HTTPS Certificates. Then run scripts/install again.")
+                "Admin console → DNS → enable HTTPS Certificates. Then in the Drop app: Set Up Drop.")
     else:
         rep.add(OK, "HTTPS certificates", "enabled")
     serve = tailscale.run_json(["serve", "status", "--json"])
@@ -107,7 +115,7 @@ def check(rep: Report) -> None:
         rep.add(OK, "tailscale serve", f"https://{dns}/ → 127.0.0.1:{cfg.port}")
     else:
         rep.add(FAIL, "tailscale serve", "Drop is not published inside the tailnet",
-                f"Run: {cli} serve --bg --https=443 http://127.0.0.1:{cfg.port}")
+                f"In the Drop app: Set Up Drop (or run: {cli} serve --bg --https=443 http://127.0.0.1:{cfg.port})")
     phones = [p for p in (st.get("Peer") or {}).values() if (p.get("OS") or "").lower() == "android"]
     if not phones:
         rep.add(WARN, "Phone in tailnet", "no Android device found",

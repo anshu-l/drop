@@ -1,20 +1,61 @@
-// Talks to the Drop server the same way the Terminal scripts do: the deployed Python CLI
-// (`status --json`, `pair --json`, `config`, `unpair`, `doctor`) and launchctl. The app holds no logic
-// of its own about transfers, so it can never disagree with the server.
+// Talks to the Drop server through the Python CLI inside this app (`status --json`, `pair --json`, `config`,
+// `unpair`, `doctor`, `setup`, `uninstall`) and launchctl. The app holds no logic of its own about
+// transfers, so it can never disagree with the server. The same Python runs the server (decision D-029).
 import Foundation
 
 enum Paths {
     static let home = NSHomeDirectory()
     static let dataDir = home + "/Library/Application Support/Drop"
-    static let python = dataDir + "/app/venv/bin/python"
+    /// This app's own Python (Contents/Resources/runtime), which also runs the server.
+    static let python = (Bundle.main.resourcePath ?? "") + "/runtime/python/bin/python3"
+    static let oldRuntime = dataDir + "/app/"  // where Drop 1.0-1.1 kept its server copy
     static let label = "com.drop.server"
     static let plist = home + "/Library/LaunchAgents/\(label).plist"
     static let domain = "gui/\(getuid())"
     static let service = "gui/\(getuid())/\(label)"
 
-    static var installed: Bool {
-        FileManager.default.isExecutableFile(atPath: python) && FileManager.default.fileExists(atPath: plist)
+    /// The Python the login agent runs (nil: Drop is not set up to start at login).
+    static func agentPython() -> String? {
+        guard let data = FileManager.default.contents(atPath: plist),
+              let p = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let args = p["ProgramArguments"] as? [String] else { return nil }
+        return args.first
     }
+
+    static func resolved(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+
+    static var setup: SetupState {
+        guard let py = agentPython() else { return .notSetUp }
+        if resolved(py) == resolved(python) { return .ok }
+        if !FileManager.default.isExecutableFile(atPath: py) { return .gone(py) }
+        if py.hasPrefix(oldRuntime) { return .oldVersion }
+        return .otherCopy(appPath(py))
+    }
+
+    /// A Drop.app opened from Downloads or a disk image runs from a temporary place (App Translocation):
+    /// a login agent pointing there would break. Set Up only from an Applications folder.
+    static var inApplications: Bool {
+        let p = Bundle.main.bundlePath
+        return !p.contains("/AppTranslocation/")
+            && (p.hasPrefix("/Applications/") || p.hasPrefix(home + "/Applications/"))
+    }
+
+    static func appPath(_ python: String) -> String {
+        var url = URL(fileURLWithPath: python)
+        while url.path != "/" {
+            if url.pathExtension == "app" { return url.path }
+            url.deleteLastPathComponent()
+        }
+        return python
+    }
+}
+
+enum SetupState: Equatable {
+    case ok
+    case notSetUp            // first run on this Mac
+    case oldVersion          // the login agent runs the server copy that Drop 1.0-1.1 installed
+    case gone(String)        // it runs a copy that no longer exists (an app that was moved or deleted)
+    case otherCopy(String)   // it runs another Drop.app that still exists
 }
 
 struct RunResult {
@@ -79,7 +120,8 @@ enum Runner {
     }
 
     /// `python -I -m drop_server ...` (-I: ignore the current folder and Python environment variables).
-    static func dropArgs(_ args: [String]) -> [String] { ["-I", "-m", "drop_server"] + args }
+    /// -B: never write bytecode inside the app (compiled at build time; writing would break its signature).
+    static func dropArgs(_ args: [String]) -> [String] { ["-I", "-B", "-m", "drop_server"] + args }
 
     static func drop(_ args: [String], done: @escaping (RunResult) -> Void) {
         run(Paths.python, dropArgs(args), done: done)
@@ -164,6 +206,13 @@ enum ServerControl {
 }
 
 // MARK: - JSON from `drop_server status --json` (snake_case names on purpose: they match the CLI)
+
+struct SetupResult: Decodable {
+    let ok: Bool
+    let error: String?
+    let serve: String?
+    let url: String?
+}
 
 struct StatusInfo: Decodable {
     let port: Int

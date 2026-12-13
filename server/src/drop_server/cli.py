@@ -1,7 +1,7 @@
-"""Command line: `drop-server serve|pair|status|unpair|init-config|config|doctor`.
+"""Command line: `drop-server serve|pair|status|unpair|init-config|config|doctor|setup|uninstall`.
 
-The Mac app (mac/) drives Drop through `status --json`, `pair --json` and `config`, so it never needs the
-repo or a second copy of the logic."""
+The Mac app (mac/) drives Drop through `status --json`, `pair --json`, `config`, `setup` and `uninstall`,
+so it never needs the repo or a second copy of the logic."""
 
 from __future__ import annotations
 
@@ -176,6 +176,33 @@ def cmd_init_config(args) -> int:
     return 0
 
 
+def _print_result(res: dict, as_json: bool) -> int:
+    if as_json:
+        print(json.dumps(res))
+    else:
+        for s in res.get("steps", []):
+            print(f"    {s}")
+        if res.get("serve") == "ok":
+            print(f"    Published inside your tailnet only: {res.get('url')}  (never Funnel)")
+        elif res.get("serve"):
+            print(f"    {res['serve']}")
+        if not res.get("ok"):
+            print(f"    {res.get('error')}", file=sys.stderr)
+    return 0 if res.get("ok") else 1
+
+
+def cmd_setup(args) -> int:
+    from . import service
+
+    return _print_result(service.setup(serve=not args.no_serve), args.json)
+
+
+def cmd_uninstall(args) -> int:
+    from . import service
+
+    return _print_result(service.uninstall(purge=args.purge), args.json)
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="drop-server")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -201,6 +228,14 @@ def main(argv=None) -> int:
     s = sub.add_parser("init-config", help="write a default config.toml")
     s.add_argument("--force", action="store_true")
     s.set_defaults(fn=cmd_init_config)
+    s = sub.add_parser("setup", help="start Drop at login from this copy and publish it in the tailnet")
+    s.add_argument("--no-serve", action="store_true", help="skip tailscale serve")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_setup)
+    s = sub.add_parser("uninstall", help="remove the login agent and tailscale serve (received files are kept)")
+    s.add_argument("--purge", action="store_true", help="also delete pairing, history, settings and logs")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_uninstall)
     s = sub.add_parser("doctor", help="check the setup and print fixes")
     s.set_defaults(fn=lambda a: __import__("drop_server.doctor", fromlist=["main"]).main())
     args = p.parse_args(argv)

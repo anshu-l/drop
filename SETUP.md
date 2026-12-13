@@ -19,55 +19,53 @@ The phone app needs HTTPS to install, and Tailscale provides a real certificate 
    `https://<mac-name>.tail1234.ts.net`.
 
 Drop is only ever published *inside* your tailnet (`tailscale serve`). Never turn on **Funnel** for it;
-`scripts/doctor` fails loudly if Funnel is on.
+the Drop app's **Run Checks…** fails loudly if Funnel is on.
 
 ## 3. Install Drop on the Mac
-1. Install `uv` (a small Python manager) if you don't have it:
-   ```sh
-   curl -LsSf https://astral.sh/uv/install.sh | sh
-   ```
-   Close and reopen Terminal afterwards.
-2. Install and start Drop (it also starts at every login and restarts itself if it crashes):
-   ```sh
-   scripts/install
-   ```
-   It installs Python 3.13 through uv, deploys Drop to `~/Library/Application Support/Drop/app`, adds a
-   login item (`~/Library/LaunchAgents/com.drop.server.plist`) and publishes Drop in your tailnet with
-   `tailscale serve`. On the first run macOS may ask to allow Tailscale to configure serve. Allow it.
-3. Check everything:
-   ```sh
-   scripts/doctor
-   ```
-   Every line should show ✔. Each ✘ comes with the exact fix. Typical fixes: Tailscale not connected
-   (open the Tailscale app), HTTPS certificates not enabled (step 2), serve missing (run `scripts/install`
-   again).
+Drop on the Mac is one app, **Drop.app**, with everything inside (its own Python, the server, the phone app).
+- **You have a Drop.app** (e.g. copied from your other Mac): move it into **Applications**, open it and click
+  **Set Up Drop**. If macOS says it can't check the app: System Settings → Privacy & Security →
+  **Open Anyway** (once).
+- **Build it from the repository** (needs uv and Apple's free Command Line Tools, no Xcode):
+  ```sh
+  xcode-select --install                              # skip if already installed
+  curl -LsSf https://astral.sh/uv/install.sh | sh     # skip if `uv --version` works; then reopen Terminal
+  scripts/install
+  ```
+  It builds Drop.app into `~/Applications` and sets it up, exactly like **Set Up Drop**.
+
+Set up adds a login item (`~/Library/LaunchAgents/com.drop.server.plist`), so Drop starts at every login and
+restarts itself if it crashes, and publishes Drop in your tailnet with `tailscale serve`. macOS may show a
+"Background item added" notice, and on the first run it may ask to allow Tailscale to configure serve. Allow
+it.
+
+Then, in the Drop app, click **Run Checks…**. Every line should show ✔, and each ✘ comes with the exact fix.
+Typical fixes: Tailscale not connected (open the Tailscale app), HTTPS certificates not enabled (step 2),
+serve missing (click **Set Up Drop** again).
 
 Received files go to `~/Drop/YYYY-MM-DD/`. To use another folder or an external drive, see README →
 "Settings".
 
 ## 4. Install Drop on the phone
 1. On the phone, open **Chrome** (not Samsung Internet) and go to `https://<mac-name>.<tailnet>.ts.net/`
-   (`scripts/doctor` prints the exact address).
+   (the Drop app shows the exact address).
 2. Tap the ⋮ menu → **Install app** (or **Add to Home screen** → **Install**).
 3. Open **Drop** from the home screen once.
 
 ## 5. Pair the phone (once)
-1. On the Mac:
-   ```sh
-   scripts/pair
-   ```
-   It shows a 6-digit code and a QR code (valid 10 minutes, one use).
+1. In the Drop app on the Mac, click **Pair a Phone…**. It shows a 6-digit code and a QR code (valid 10
+   minutes, one use).
 2. On the phone, either scan the QR code with the camera (it opens Drop and pairs automatically), or type
    the code into the **Pair with your Mac** box in Drop.
 3. The status pill at the top of Drop turns green: "Mac connected · direct" (or "relayed").
 
-To remove all paired phones later: `scripts/unpair`.
+To remove all paired phones later: **Remove Phones…** in the Drop app.
 
 ## 6. Send a test file
 1. In Gallery, pick a photo → **Share** → **Drop**. (If Drop isn't in the share sheet, tap **More**; you can
    pin it.)
-2. The photo shows **done · safe on Mac**, and a Mac notification appears. Open the **Drop** app on the Mac
-   once (Spotlight → Drop) and click **Allow** when macOS asks about notifications; until then they come
+2. The photo shows **done · safe on Mac**, and a Mac notification appears. In the **Drop** app on the Mac,
+   click **Allow** when macOS asks about notifications; until then they come
    from **Script Editor**, which macOS may also ask about (see OWNER_CHECKLIST step 0).
 3. Find it in `~/Drop/<today>/`.
 
@@ -76,15 +74,15 @@ Work through `OWNER_CHECKLIST.md`. It covers the device tests only you can do (s
 networks, speed). Note what happened in the file.
 
 ## Updating Drop later
+Drop needs no updates to keep working. To install a newer version of the code:
 ```sh
 git pull
-scripts/install     # redeploys the server and the phone app; pairing and history are kept
+scripts/install     # rebuilds and replaces Drop.app; pairing, history and settings are kept
 ```
 The phone picks up the new app version the next time Drop is opened twice (the service worker updates in the
 background).
 
 ## Removing Drop
-```sh
-scripts/uninstall           # removes the login item and the tailscale serve mapping; keeps your files
-scripts/uninstall --purge   # also deletes Drop's state (pairing, history, logs). ~/Drop is never touched.
-```
+In the Drop app: **Drop → Uninstall Drop…**. It stops Drop, removes the login item and the tailscale serve
+mapping, and moves Drop.app to the Trash. Tick "Also delete pairing, history, settings and logs" to remove
+Drop's state too. Received files are never touched. (`scripts/uninstall [--purge]` does the same.)

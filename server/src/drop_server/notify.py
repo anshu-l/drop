@@ -10,6 +10,7 @@ import asyncio
 import logging
 import os
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -25,8 +26,16 @@ _SCRIPT = [
 APP_CANDIDATES = [Path.home() / "Applications" / "Drop.app", Path("/Applications/Drop.app")]
 
 
+def _own_app() -> list[Path]:
+    """The Drop.app this server runs from (its Python is inside Contents/Resources/runtime)."""
+    for p in Path(sys.prefix).resolve().parents:
+        if p.suffix == ".app":
+            return [p]
+    return []
+
+
 def app_binary() -> str | None:
-    for app in APP_CANDIDATES:
+    for app in _own_app() + APP_CANDIDATES:
         exe = app / "Contents" / "MacOS" / "Drop"
         if os.access(exe, os.X_OK):
             return str(exe)

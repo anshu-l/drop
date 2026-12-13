@@ -271,3 +271,47 @@ On the owner's Mac every Swift build failed with "redefinition of module 'SwiftB
 exactly that case and hides the stale file from the compiler with a `-vfsoverlay` (no `sudo`, no system
 change). The permanent fix is `sudo rm /Library/Developer/CommandLineTools/usr/include/swift/module.modulemap`
 or reinstalling the Command Line Tools; the build then works without the overlay.
+
+## D-029 Drop.app is self-contained: its own Python, the server and the phone app inside (2026-12-13)
+The owner wants to use Drop on the Mac without Claude or Terminal ever again, "like a published app, not a
+fully published one". Before this, the login agent ran a venv in `~/Library/Application Support/Drop/app`
+whose Python lived in uv's cache (`~/.local/share/uv`): cleaning or upgrading uv would have stopped Drop
+starting, with no visible reason, and setting up needed Terminal.
+
+- **Layout:** `Drop.app/Contents/Resources/runtime/python` is a copy of uv's python-build-standalone
+  CPython 3.13 (relocatable; links only system libraries), trimmed of tests, Tk, IDLE, pip, headers and the
+  static library, with the server and its locked dependencies (`uv export --frozen`) installed into it;
+  `runtime/web` is the phone app. 64 MB in all, about what the old runtime took on disk.
+- **Nothing inside the app changes after the build.** Bytecode is compiled at build time with
+  `--invalidation-mode unchecked-hash` (valid however the app is copied) and every run uses `-B`, so the
+  ad-hoc signature (every Mach-O first, then the bundle) stays valid; `scripts/test` checks this. The app is
+  assembled in a temporary folder and moved into place whole, because macOS (App Management) refuses writes
+  from Terminal into a folder that already looks like a signed app.
+- **One setup path:** `drop_server setup` / `uninstall` (service.py, unit-tested with a fake launchd) are
+  what the app's **Set Up Drop** and **Uninstall Drop…** run, and what `scripts/install` and
+  `scripts/uninstall` run. Setup writes the login agent for `sys.executable` (so it always points at the
+  copy that ran it), keeps the owner's `DROP_*` settings from the old plist, restarts launchd and waits until
+  *this* copy answers (process path checked, not just the port), publishes with `tailscale serve`, and then
+  removes the 1.0–1.1 copy in Application Support.
+- **Login item stays a plain launchd plist** in `~/Library/LaunchAgents`, written by setup. Considered
+  `SMAppService` (macOS 13), which shows "Drop" in Login Items and follows the app when moved, but rejected
+  for now: with an ad-hoc signature (no Apple developer account) its behaviour across rebuilds is not
+  something we can rely on, and the plist is the mechanism already proven on the owner's Mac. Moving the app
+  is handled instead: when the window opens and the login item points at a copy that no longer exists (or at
+  the 1.0–1.1 copy), the app runs setup by itself (after any transfer in progress for the old copy). Another
+  existing copy is only reported, with a Set Up Drop button. Setup is refused outside an Applications folder
+  (App Translocation would hand launchd a temporary path).
+- **Uninstall** keeps received files always; "Also delete pairing, history, settings and logs" deletes only
+  folders that are recognisably Drop's (`drop.db`/`config.toml`, `drop.log`), so a mistaken `DROP_LOG_DIR`
+  can't cost the owner's files. The app stops reading status first (it would recreate the deleted data),
+  then moves itself to the Trash.
+- **Notifications** use the Drop.app the server runs from, wherever it is.
+- `Drop --describe` builds the window off screen with the real status and prints what it shows: the way to
+  check the window when it can't be scripted (macOS didn't expose its window to accessibility while another
+  app was in front). It also found that the window only refreshed once it became active; it now refreshes
+  once at launch too.
+- **Still not done** (FUTURE_WORK idea 4): Developer ID signing and notarization ($99/year), a `.dmg`,
+  auto-update, an Intel build. A copied Drop.app needs "Open Anyway" once on another Mac.
+- Tested on the owner's Mac: install switched the running server to the app (pid's executable is the app's
+  Python; 1.2.0); broken login item repaired automatically; uninstall (keep data) then Set Up from scratch
+  restored the same pairing, folder and tailnet address; Run Checks all ✔; signature valid after running.
