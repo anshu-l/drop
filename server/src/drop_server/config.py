@@ -211,11 +211,23 @@ def _toml_value(key: str, value) -> str:
     return json.dumps(str(check_folder(value)), ensure_ascii=False)
 
 
+def overlaps(a: Path | str, b: Path | str) -> bool:
+    """a and b are the same folder, or one is inside the other."""
+    x, y = _norm(os.path.realpath(a)), _norm(os.path.realpath(b))
+    return x == y or x.startswith(y.rstrip("/") + "/") or y.startswith(x.rstrip("/") + "/")
+
+
 def set_config_value(data_dir: Path, key: str, value) -> None:
     """Change one setting in config.toml, keeping every other line and comment. Atomic."""
     if key not in EDITABLE:
         raise ConfigError(f"{key} can't be changed here. Edit {Path(data_dir) / 'config.toml'} by hand.")
     line = f"{key} = {_toml_value(key, value)}"
+    if EDITABLE[key] == "path":
+        # Drop cleans its own folders (staging, held files, uninstall): received files must never live there.
+        chosen = check_folder(value)
+        for own in (Path(data_dir), Path(load_config().log_dir)):
+            if overlaps(chosen, own):
+                raise ConfigError(f"Choose a folder outside Drop's own folder ({own}).")
     path = Path(data_dir) / "config.toml"
     lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
     pat = re.compile(rf"^\s*{re.escape(key)}\s*=")
@@ -247,7 +259,7 @@ def set_config_value(data_dir: Path, key: str, value) -> None:
             tmp.unlink()
 
 
-CONFIG_TEMPLATE = """# Drop server configuration. Restart Drop after editing (scripts/stop && scripts/start).
+CONFIG_TEMPLATE = """# Drop server configuration. After editing, click Restart in the Drop app (or: scripts/stop && scripts/start).
 # Where finished files go. Files land in <dest_root>/YYYY-MM-DD/ (or straight in dest_root
 # with day_folders = false). Same-name files are never overwritten: they become "name (2).ext".
 dest_root = "{dest_root}"

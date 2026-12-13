@@ -122,3 +122,20 @@ test('streaming whole-file hash equals one-shot SHA-256', async () => {
   const one = Buffer.from(await crypto.subtle.digest('SHA-256', data)).toString('hex');
   assert.equal(h.hex(), one);
 });
+
+test('review fixes: Drop own errors keep their message; a short chunk is re-sent; expired keeps the copy', () => {
+  const unplugged = classifyStatus(503, { error: 'staging_unavailable', message: 'The destination drive is not connected.', next_step: 'Connect it.' });
+  assert.equal(unplugged.kind, KIND.TEMPORARY);
+  assert.equal(unplugged.message, 'The destination drive is not connected.');
+  assert.equal(unplugged.nextStep, 'Connect it.');
+  const down = classifyStatus(502, {});
+  assert.match(down.message, /server is not running/);
+  const short = classifyStatus(400, { error: 'bad_chunk_length', message: 'It will be re-sent.' });
+  assert.equal(short.kind, KIND.TEMPORARY);
+  assert.equal(short.retryNow, true);
+  const unwritable = classifyStatus(403, { error: 'destination_unwritable', message: "The Mac can't save into X.", next_step: 'Choose another folder.' });
+  assert.equal(unwritable.kind, KIND.PERMANENT);
+  assert.equal(unwritable.nextStep, 'Choose another folder.');
+  assert.ok(!RELEASE_COPY_STATES.has(S.EXPIRED) && !RELEASE_COPY_STATES.has(S.FAILED));
+  assert.ok(RELEASE_COPY_STATES.has(S.DONE) && RELEASE_COPY_STATES.has(S.CANCELLED));
+});

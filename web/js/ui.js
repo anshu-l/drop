@@ -119,10 +119,18 @@ export class ListView {
     n.retry.textContent = r.state === S.PAUSED ? 'Try now' : 'Retry';
     n.cancel.hidden = ![S.QUEUED, S.UPLOADING, S.PAUSED, S.VERIFYING].includes(r.state) || r.state === S.VERIFYING;
     n.clear.hidden = ![S.DONE, S.ALREADY, S.FAILED, S.EXPIRED, S.NEEDS_RESHARE, S.CANCELLED].includes(r.state);
+    // Screen readers: say which file a button acts on.
+    n.retry.setAttribute('aria-label', `${n.retry.textContent} ${r.name}`);
+    n.cancel.setAttribute('aria-label', `Cancel ${r.name}`);
+    n.clear.setAttribute('aria-label', `Clear ${r.name}`);
   }
 }
 
 export function renderBanners(container, banners) {
+  // A live region: screen readers announce every change, so touch it only when the banners really change.
+  const key = JSON.stringify(banners.map((b) => [b.id, b.level, b.title, b.text]));
+  if (container.dataset.key === key) return;
+  container.dataset.key = key;
   container.replaceChildren();
   for (const b of banners) {
     const d = el('div', `banner ${b.level || 'info'}`);

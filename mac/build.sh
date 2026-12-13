@@ -76,8 +76,23 @@ for f in "$ROOT"/server/src/drop_server/*.py; do
     exit 1
   fi
 done
-cp -R "$ROOT/web" "$RT/web"
-rm -rf "$RT/web/tests"
+# Only the phone app's tracked files: the server serves this folder to the tailnet without a token, so a
+# stray file (.DS_Store, a note, a test fixture) must not end up in it.
+mkdir -p "$RT/web"
+if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  (cd "$ROOT" && git ls-files -- web | grep -v '^web/tests/' | tar -cf - -T - | tar -xf - -C "$RT")
+else
+  cp -R "$ROOT/web/." "$RT/web/"
+  rm -rf "$RT/web/tests"
+  find "$RT/web" -name '.*' -exec rm -rf {} +
+fi
+[ -f "$RT/web/index.html" ] || { echo "The phone app's files are missing. Aborting." >&2; exit 1; }
+# The install record would carry this Mac's repository path (and user name) into the app.
+rm -f "$LIB"/site-packages/drop_server-*.dist-info/direct_url.json
+# Python's build settings record where uv unpacked it (this Mac's user name). Only compilers read them.
+for f in "$LIB"/_sysconfigdata_*.py; do
+  [ -f "$f" ] && PY_HOME="$PY_HOME" /usr/bin/perl -pi -e 's/\Q$ENV{PY_HOME}\E/\/install/g' "$f"
+done
 # Bytecode now, never at run time (the server runs with -B): unchecked-hash .pyc files stay valid however
 # the app is copied, and nothing inside the signed app changes after the build.
 "$PY" -I -m compileall -q -j0 --invalidation-mode unchecked-hash "$LIB" >/dev/null

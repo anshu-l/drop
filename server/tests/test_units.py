@@ -468,22 +468,31 @@ def test_serve_summary_detects_publish_and_funnel():
 def test_set_config_value_keeps_comments_and_other_settings(tmp_path):
     from drop_server.config import set_config_value
 
-    (tmp_path / "config.toml").write_text('# my notes\ndest_root = "/Users/x/Old"\nday_folders = true\nport = 9000\n')
-    target = tmp_path / "Anshul's phone"  # need not exist yet: Drop creates it
-    set_config_value(tmp_path, "dest_root", str(target))
-    set_config_value(tmp_path, "day_folders", "false")
-    text = (tmp_path / "config.toml").read_text()
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "config.toml").write_text('# my notes\ndest_root = "/Users/x/Old"\nday_folders = true\nport = 9000\n')
+    target = tmp_path / "Sam's phone"  # need not exist yet: Drop creates it
+    set_config_value(data, "dest_root", str(target))
+    set_config_value(data, "day_folders", "false")
+    text = (data / "config.toml").read_text()
     assert text.startswith("# my notes\n")
     assert f'dest_root = "{target}"' in text
-    cfg = load_config({"DROP_DATA_DIR": str(tmp_path)})
+    cfg = load_config({"DROP_DATA_DIR": str(data)})
     assert cfg.dest_root == target
     assert cfg.day_folders is False
     assert cfg.port == 9000
-    set_config_value(tmp_path, "missing_drive", "hold")  # appended when absent
-    assert load_config({"DROP_DATA_DIR": str(tmp_path)}).missing_drive == "hold"
-    (tmp_path / "config.toml").write_text('port = 9000\n[extra]\nx = 1\n')  # a table: insert above it
-    set_config_value(tmp_path, "day_folders", False)
-    assert load_config({"DROP_DATA_DIR": str(tmp_path)}).day_folders is False
+    set_config_value(data, "missing_drive", "hold")  # appended when absent
+    assert load_config({"DROP_DATA_DIR": str(data)}).missing_drive == "hold"
+    (data / "config.toml").write_text('port = 9000\n[extra]\nx = 1\n')  # a table: insert above it
+    set_config_value(data, "day_folders", False)
+    assert load_config({"DROP_DATA_DIR": str(data)}).day_folders is False
+    # Never inside Drop's own folder: staging clean-up and uninstall work there.
+    import pytest as _p
+    from drop_server.config import ConfigError
+    with _p.raises(ConfigError, match="outside Drop's own folder"):
+        set_config_value(data, "dest_root", str(data / "held"))
+    with _p.raises(ConfigError, match="outside Drop's own folder"):
+        set_config_value(data, "fallback_root", str(data))
 
 
 def test_set_config_value_refuses_bad_values(tmp_path):

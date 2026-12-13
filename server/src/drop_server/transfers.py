@@ -23,7 +23,7 @@ from pathlib import Path
 
 from . import states as S
 from . import storage
-from .config import Config
+from .config import Config, overlaps
 from .db import Database
 from .names import numbered, sanitize_name
 
@@ -92,6 +92,7 @@ class TransferService:
         self._verify_tasks: dict[str, asyncio.Task] = {}
         self._publish_lock = asyncio.Lock()
         self._held_lock = asyncio.Lock()
+        self._held_backoff: dict[str, tuple[int, float]] = {}  # tid -> (failed tries, next try)
 
     # ------------------------------------------------------------------ helpers
     def dest_available(self) -> bool:
@@ -323,9 +324,22 @@ class TransferService:
         return await self.db.run(_q)
 
     def _new_staging_path(self, tid: str) -> Path:
-        p = self._staging_dir_for_new() / f"{tid}.part"
-        fd = os.open(p, os.O_WRONLY | os.O_CREAT, 0o600)
-        os.close(fd)
+        try:
+            p = self._staging_dir_for_new() / f"{tid}.part"
+            fd = os.open(p, os.O_WRONLY | os.O_CREAT, 0o600)
+            os.close(fd)
+        except OSError as e:
+            # A permanent problem the owner must fix (read-only drive, folder without permission): say so on
+            # both sides instead of a 500 the phone would retry forever.
+            where = Path(self.cfg.dest_root) if self.dest_available() else self.cfg.internal_staging
+            log.error("staging_unwritable", extra={"path": str(where), "err": str(e)})
+            if self.notifier and not getattr(self, "_unwritable_said", False):
+                self._unwritable_said = True
+                self.notifier.info(f"Drop can't write to {where} ({e.strerror or e}). "
+                                   "Choose another folder in the Drop app.")
+            raise TransferError(403, "destination_unwritable", f"The Mac can't save into {where.name or where}.",
+                                "On the Mac, choose another folder in the Drop app, then tap Retry.") from e
+        self._unwritable_said = False
         return p
 
     @staticmethod
@@ -724,7 +738,10 @@ class TransferService:
         """Publish src into root/YYYY-MM-DD/ (or root/ without day folders), never overwriting.
         Returns (state, path)."""
         tid = row["transfer_id"]
-        folder = root / time.strftime("%Y-%m-%d") if self.cfg.day_folders else root
+        # The day it was received: a held file published days later still goes into that day's folder.
+        held_at = row["finished_at"] if "held" in row.keys() and row["held"] else None
+        day = time.strftime("%Y-%m-%d", time.localtime(held_at or time.time()))
+        folder = root / day if self.cfg.day_folders else root
         await asyncio.to_thread(folder.mkdir, parents=True, exist_ok=True)
         if row["mtime_ms"]:
             mt = row["mtime_ms"] / 1000.0
@@ -926,6 +943,12 @@ class TransferService:
         for d in dirs:
             if not d.is_dir():
                 continue
+            # Never clean a folder that received files are saved into (a hand-edited dest_root pointing at
+            # Drop's own staging or held folder): those files are not staging files.
+            if any(overlaps(d, r) for r in (self.cfg.dest_root, self.cfg.fallback_root)) \
+                    and d.name != ".drop-staging":
+                log.error("orphan_sweep_skipped", extra={"dir": str(d)})
+                continue
             for p in d.iterdir():
                 if p.is_file() and os.path.realpath(p) not in known:
                     # In-flight verify tasks (.copy temp files) are protected by their upload's state.
@@ -950,20 +973,35 @@ class TransferService:
             lambda c: [dict(r) for r in c.execute("SELECT * FROM uploads WHERE state = ? AND held = 1", (S.DONE,))]
         )
         count = 0
+        now = time.time()
         for row in rows:
-            src = Path(row["staging_path"])
-            if not src.exists():
-                # A crash after the move but before the row update: the recorded target holds the file.
-                target = row["publish_target"]
-                if target and os.path.isfile(target) and \
-                        await asyncio.to_thread(storage.sha256_file, Path(target)) == row["sha256"]:
-                    kind, path = S.DONE, target
+            tid = row["transfer_id"]
+            tries, next_at = self._held_backoff.get(tid, (0, 0.0))
+            if now < next_at:
+                continue
+            try:
+                src = Path(row["staging_path"])
+                if not src.exists():
+                    # A crash after the move but before the row update: the recorded target holds the file.
+                    target = row["publish_target"]
+                    if target and os.path.isfile(target) and \
+                            await asyncio.to_thread(storage.sha256_file, Path(target)) == row["sha256"]:
+                        kind, path = S.DONE, target
+                    else:
+                        raise OSError(f"the held copy is missing ({src})")
                 else:
-                    log.error("held_file_missing", extra={"tid": row["transfer_id"]})
-                    continue
-            else:
-                async with self._publish_lock:
-                    kind, path = await self._place(row, src, Path(self.cfg.dest_root), row["sha256"])
+                    async with self._publish_lock:
+                        kind, path = await self._place(row, src, Path(self.cfg.dest_root), row["sha256"])
+            except Exception as e:
+                # One file that can't move (drive full, read-only, copy did not verify) must not stop the
+                # others, must be said once, and must not be re-copied every 5 seconds.
+                self._held_backoff[tid] = (tries + 1, now + min(3600.0, 30.0 * 2 ** tries))
+                log.exception("held_publish_failed", extra={"tid": tid})
+                if tries == 0 and self.notifier:
+                    self.notifier.info(f"{row['name']} is safe on the Mac but could not be moved to the drive "
+                                       f"({getattr(e, 'strerror', None) or e}). Drop keeps trying.")
+                continue
+            self._held_backoff.pop(tid, None)
 
             def _upd(conn, tid=row["transfer_id"], path=path, sha=row["sha256"], size=row["size"], kind=kind):
                 t = time.time()

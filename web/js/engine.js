@@ -8,7 +8,7 @@
 
 import * as outbox from './outbox.js';
 import * as opfs from './opfs.js';
-import { S, END_STATES, RELEASE_COPY_STATES, canTransition, transition } from './states.js';
+import { S, ACTIVE_STATES, END_STATES, RELEASE_COPY_STATES, canTransition, transition } from './states.js';
 import { DropError, KIND, classifyReadError } from './errors.js';
 import { backoffDelay } from './backoff.js';
 import { createFileHasher, fingerprint, sha256Hex } from './hasher.js';
@@ -117,7 +117,10 @@ export class Engine extends EventTarget {
   async start() {
     if (this.started) return;
     this.started = true;
-    for (const r of await outbox.allRecords()) this.records.set(r.id, r);
+    for (const r of await outbox.allRecords()) {
+      if (r.diagnostic) { await outbox.deleteRecord(r.id); continue; }  // speed test interrupted on /diagnostics
+      this.records.set(r.id, r);
+    }
     await this.takeShares();
     await this.housekeeping();
     if (navigator.serviceWorker) {
@@ -161,6 +164,12 @@ export class Engine extends EventTarget {
         if (!rec) continue;
         this.records.set(rec.id, rec);
         this.attach(rec, file);
+      }
+      // Records without a file (a shared link or text) must reach this window too.
+      for (const recordId of share.recordIds || []) {
+        if (this.records.has(recordId)) continue;
+        const rec = await outbox.getRecord(recordId);
+        if (rec) this.records.set(rec.id, rec);
       }
     }
   }
@@ -375,12 +384,14 @@ export class Engine extends EventTarget {
       try {
         buf = await src.slice(start, end).arrayBuffer();
       } catch (e) {
-        throw classifyReadError(e);
+        const err = classifyReadError(e);
+        if (this.opfsSourced.has(id)) err.fromCopy = true;
+        throw err;
       }
-      if (buf.byteLength !== end - start) throw new DropError(KIND.UNREADABLE, 'The phone can no longer read this file.', 'Share it to Drop again; it resumes where it stopped.');
+      if (buf.byteLength !== end - start) throw new DropError(KIND.UNREADABLE, 'The phone can no longer read this file.', 'Share it to Drop again; it resumes where it stopped.', { fromCopy: this.opfsSourced.has(id) });
       hasher.update(buf);
       if (have.has(idx)) continue;
-      while (inflight.size >= this.tuning.parallel) await Promise.race(inflight);
+      while (inflight.size >= (rec.slowLink ? 1 : this.tuning.parallel)) await Promise.race(inflight);
       if (firstErr) break;
       await this.slots.acquire(signal);
       const p = this.sendChunk(rec.transferId, idx, buf, signal)
@@ -391,7 +402,9 @@ export class Engine extends EventTarget {
           this.total.add(len);
           const r = this.records.get(id);
           if (r) r.bytesConfirmed = confirmed;
-          if (Date.now() - lastPersist > 1000) { lastPersist = Date.now(); await this.patch(id, { bytesConfirmed: confirmed }); } else this.emit(id);
+          // Progress: earlier network blips no longer lengthen the next wait.
+          if (r && r.attempts) { lastPersist = Date.now(); await this.patch(id, { bytesConfirmed: confirmed, attempts: 0 }); }
+          else if (Date.now() - lastPersist > 1000) { lastPersist = Date.now(); await this.patch(id, { bytesConfirmed: confirmed }); } else this.emit(id);
         })
         .catch((e) => { if (!firstErr) firstErr = e; })
         .finally(() => { this.slots.release(); inflight.delete(p); });
@@ -494,6 +507,11 @@ export class Engine extends EventTarget {
         await this.move(id, S.EXPIRED, { reason: message, nextStep: 'Tap Retry to send it again.' });
         return;
       case KIND.UNREADABLE:
+        if (rec.copy === 'complete' && rec.opfsName && !this.opfsSourced.has(id) && !err.fromCopy) {
+          this.sources.delete(id);  // sourceFor() now opens the phone's complete copy
+          await this.move(id, S.PAUSED, { reason: 'Continuing from the copy Drop kept on the phone.', nextStep: 'Nothing to do.', nextAttemptAt: 0 });
+          return;
+        }
         await this.move(id, S.NEEDS_RESHARE, { reason: message, nextStep });
         return;
       case KIND.PERMANENT:
@@ -518,6 +536,10 @@ export class Engine extends EventTarget {
         return;
       default: {
         const attempts = (rec.attempts || 0) + 1;
+        // A chunk that timed out on a slow link: send this file one chunk at a time from now on.
+        if (err && err.network && err.diagnosis === 'mac_unreachable' && err.timedOut && !rec.slowLink) {
+          await this.patch(id, { slowLink: true });
+        }
         const delay = backoffDelay(Math.min(attempts, 7), { base: 1000, cap: 60000 });
         await this.move(id, S.PAUSED, { reason: message, nextStep, attempts, nextAttemptAt: Date.now() + delay });
         if (!(err && err.kind)) console.error('drop: unexpected error', err);
@@ -542,8 +564,16 @@ export class Engine extends EventTarget {
     if (!rec || !canTransition(rec.state, S.CANCELLED)) return;
     const ctrl = this.running.get(id);
     if (ctrl) ctrl.abort();
-    await this.move(id, S.CANCELLED, { reason: 'Cancelled on the phone.', nextStep: null, cancelPending: true });
-    await this.sendPendingCancel(this.records.get(id));
+    const now = this.records.get(id);
+    if (!now || !canTransition(now.state, S.CANCELLED)) {
+      // It reached "verifying" while the button was pressed: the Mac has every piece and saves the file.
+      if (now) await this.patch(id, { reason: 'Cancelled too late: the Mac was already saving this file, so it will appear on the Mac.' });
+      return;
+    }
+    // Another item of the same file (shared twice) uses this upload on the Mac: don't delete it there.
+    const shared = [...this.records.values()].some((r) => r.id !== id && r.transferId === now.transferId && ACTIVE_STATES.has(r.state));
+    await this.move(id, S.CANCELLED, { reason: 'Cancelled on the phone.', nextStep: null, cancelPending: !shared });
+    if (!shared) await this.sendPendingCancel(this.records.get(id));
   }
 
   async sendPendingCancel(rec) {

@@ -2,7 +2,8 @@
 // running under launchd either way; this app only shows its state and runs its commands.
 import AppKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate,
+    NSMenuItemValidation {
     private var window: NSWindow!
     private let width: CGFloat = 640
 
@@ -31,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
     private lazy var keyButton = button("Open Admin Console", #selector(openAdminConsole))
     private lazy var keyRow = row([keyNote, keyButton])
     private var keyWarning: String?
+    private var servePublished: Bool?
     // Folder
     private let folder = label("")
     private let folderNote = label("", color: .secondaryLabelColor)
@@ -74,6 +76,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
 
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
 
+    // Not while an action runs: quitting half-way could leave a saved setting without its restart.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if busy { NSSound.beep() }
+        return !busy
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if busy && !uninstalled { NSSound.beep(); return .terminateCancel }
+        return .terminateNow
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(setUpClicked) { return !busy && !uninstalled && Paths.inApplications }
+        if item.action == #selector(uninstallDrop) { return !busy && !uninstalled }
+        return true
+    }
+
     // Refresh only while the app is in front: no work at all in the background.
     func applicationDidBecomeActive(_ note: Notification) {
         refresh(withURL: true)
@@ -96,8 +115,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
             status = st
             phoneURL = st.phone_url
             keyWarning = st.key_warning
+            servePublished = st.published
         } else {
-            statusProblem = String(r.message.prefix(300))
+            statusProblem = lastLine(r.message)
         }
         render()
         var lines: [String] = []
@@ -263,6 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
         appMenu.addItem(withTitle: "About Drop", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide Drop", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Set Up Drop Again…", action: #selector(setUpClicked), keyEquivalent: "")
         appMenu.addItem(withTitle: "Uninstall Drop…", action: #selector(uninstallDrop), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Drop", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -311,13 +332,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
                 if withURL {
                     self.phoneURL = st.phone_url
                     self.keyWarning = st.key_warning
+                    self.servePublished = st.published
                 }
                 let before = self.status?.paired_devices
                 self.status = st
                 if let sheet = self.pairSheet, st.paired_devices > sheet.baseline, before != nil { sheet.paired() }
             } else {
                 self.status = nil
-                self.statusProblem = String(r.message.prefix(300))
+                self.statusProblem = lastLine(r.message)
             }
             if self.status != nil { self.statusProblem = nil }
             self.render()
@@ -332,7 +354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
         switch Paths.setup {
         case .gone: break
         case .oldVersion:
-            guard let st = status, st.active == 0 else { return }
+            guard let st = status, st.moving == 0 else { return }
         default: return
         }
         autoSetupTried = true
@@ -361,7 +383,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
             if running {
                 var bits = ["version \(st.version ?? "?")"]
                 if let up = st.uptime { bits.append("up \(duration(up))") }
-                if st.active > 0 { bits.append("receiving \(st.active) file\(st.active == 1 ? "" : "s")") }
+                if st.moving > 0 { bits.append("receiving \(st.moving) file\(st.moving == 1 ? "" : "s")") }
                 detail.stringValue = bits.joined(separator: " · ")
             } else {
                 detail.stringValue = "The phone can't send files until Drop is started."
@@ -411,9 +433,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
     }
 
     private func renderSetup(_ setup: SetupState) {
-        setupRow.isHidden = setup == .ok
+        // Set up but not published in the tailnet (Tailscale was off at setup, or serve was reset): the phone
+        // can't connect although Drop runs, so offer Set Up again right here.
+        let unpublished = setup == .ok && servePublished == false && (status?.running ?? false)
+        setupRow.isHidden = setup == .ok && !unpublished
         setupButton.isHidden = !Paths.inApplications
         setupButton.isEnabled = !busy
+        if unpublished {
+            setupNote.stringValue = "Drop runs, but it isn't published in your tailnet, so the phone can't reach it. "
+                + "Click Set Up Drop (Tailscale must be connected)."
+            setupButton.isHidden = false
+            return
+        }
         guard Paths.inApplications else {
             setupNote.stringValue = "Move Drop into your Applications folder, then open it from there to set it up."
             return
@@ -424,7 +455,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
             setupNote.stringValue = "Set Up Drop starts Drop now and at every login, and makes it reachable from "
                 + "your phone through Tailscale."
         case .oldVersion:
-            setupNote.stringValue = (status?.active ?? 0) > 0
+            setupNote.stringValue = (status?.moving ?? 0) > 0
                 ? "Drop finishes updating when the current transfer is done."
                 : "Drop is moving its server into this app (a few seconds)."
         case .gone(let p):
@@ -507,7 +538,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
     @objc private func toggleServer() {
         guard let st = status else { return }
         if st.running {
-            let warn = st.active > 0 ? "\n\nA transfer is in progress. It pauses and continues when Drop starts again." : ""
+            let warn = st.moving > 0 ? "\n\nA transfer is in progress. It pauses and continues when Drop starts again." : ""
             guard confirm("Stop Drop?", "The phone can't send files until you start Drop again (it also starts "
                           + "when you log in).\(warn)", "Stop") else { return }
             let p = port
@@ -572,7 +603,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
                 self.setBusy(false)
                 guard r.ok else {
                     self.uninstalled = false
-                    self.alert("Uninstall did not finish", r.message)
+                    let res = try? JSONDecoder().decode(CommandResult.self, from: Data(r.out.utf8))
+                    self.alert("Uninstall did not finish", res?.error ?? lastLine(r.message))
+                    self.refresh(withURL: true)
                     return
                 }
                 NSWorkspace.shared.recycle([Bundle.main.bundleURL]) { _, error in
@@ -657,7 +690,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
     /// Change one setting through the CLI, then restart Drop so it takes effect.
     private func apply(_ key: String, _ value: String, what: String?, onFail: (() -> Void)? = nil) {
         guard let st = status else { return }
-        if st.active > 0, !confirm("Restart Drop now?", "The new setting needs a restart. The transfer in progress "
+        if st.moving > 0, !confirm("Restart Drop now?", "The new setting needs a restart. The transfer in progress "
                                    + "pauses for a few seconds and then continues on its own.", "Restart") {
             onFail?()
             return
@@ -734,6 +767,12 @@ private let byteFormatter: ByteCountFormatter = {
 }()
 
 func bytes(_ n: Int64) -> String { byteFormatter.string(fromByteCount: n) }
+
+/// The useful part of an error: its last non-empty line (a traceback's first lines say nothing).
+func lastLine(_ s: String) -> String {
+    let line = s.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.last { !$0.isEmpty }
+    return String((line ?? s).prefix(300))
+}
 
 func duration(_ s: Double) -> String {
     let m = Int(s) / 60

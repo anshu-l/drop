@@ -59,7 +59,7 @@ def redeem_pair_code(conn: sqlite3.Connection, code: str, device_name: str | Non
                 match = row
         if not live:
             conn.execute("COMMIT")
-            raise PairError("No pairing code is active. Run scripts/pair on the Mac to get a new code.")
+            raise PairError("No pairing code is active. In the Drop app on the Mac, click Pair a Phone… for a new code.")
         if match is None:
             conn.execute("UPDATE pair_codes SET attempts = attempts + 1 WHERE used = 0")
             conn.execute("COMMIT")

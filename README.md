@@ -256,8 +256,10 @@ window doesn't need to be open). Open the window from Spotlight when you want to
 - **Start / Stop / Restart** Drop, **Run Checks…** (the doctor) and **Open Log**;
 - see a warning from 30 days before the Mac's or the phone's Tailscale key expires (with **Open Admin
   Console**); from 14 days before, Drop also posts a daily notification;
-- **Set Up Drop** on a new Mac, and **Drop → Uninstall Drop…** (received files are kept; optionally also
-  delete pairing, history and settings).
+- **Set Up Drop** on a new Mac (or **Drop → Set Up Drop Again…**, e.g. after fixing Tailscale; the window also
+  offers it when Drop runs but isn't published in the tailnet), and **Drop → Uninstall Drop…** (received
+  files are kept; optionally also delete pairing, history and settings, which is refused while files wait
+  for an unplugged destination drive).
 
 The window runs only while it is open (about 18 MB, nothing in the background) and closing it quits it; the
 server keeps receiving files either way. Keep Drop.app in Applications. If you move it, open it once: it

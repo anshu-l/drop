@@ -34,7 +34,7 @@ export class Api {
     } catch (err) {
       if (signal && signal.aborted) throw new DropError(KIND.CANCELLED, 'Cancelled');
       const d = diagnose({ online: navigator.onLine, timedOut, elapsedMs: performance.now() - t0 });
-      throw new DropError(KIND.TEMPORARY, d.message, d.nextStep, { diagnosis: d.code, network: true });
+      throw new DropError(KIND.TEMPORARY, d.message, d.nextStep, { diagnosis: d.code, network: true, timedOut });
     } finally {
       clearTimeout(timer);
       if (signal) signal.removeEventListener('abort', onAbort);
@@ -44,7 +44,8 @@ export class Api {
     try { data = text ? JSON.parse(text) : {}; } catch (_) { data = { message: text.slice(0, 200) }; }
     if (res.ok) return data;
     const e = classifyStatus(res.status, data);
-    if (res.status >= 502 && res.status <= 504) e.diagnosis = 'server_down';
+    // 502-504 without Drop's own error body come from tailscale serve: the Drop server is not running.
+    if (res.status >= 502 && res.status <= 504 && !data.error) e.diagnosis = 'server_down';
     throw e;
   }
 
@@ -60,7 +61,9 @@ export class Api {
     return this.request('PUT', `/uploads/${tid}/chunks/${idx}`, {
       body: buf,
       headers: { 'X-Chunk-SHA256': sha, 'Content-Type': 'application/octet-stream' },
-      timeoutMs: 180000,
+      // A whole chunk must arrive in time (fetch reports no upload progress): allow ~32 KB/s per chunk,
+      // and the engine sends one chunk at a time on a link that slow.
+      timeoutMs: Math.max(180000, Math.ceil(buf.byteLength / 32)),
       ...opts,
     });
   }

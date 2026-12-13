@@ -32,7 +32,7 @@ export function diagnose({ online = true, status = 0, elapsedMs = 0, timedOut = 
     return {
       code: 'server_down',
       message: 'The Mac is reachable, but the Drop server is not running.',
-      nextStep: 'On the Mac, run scripts/start (it also starts at login). Files wait in the outbox.',
+      nextStep: 'On the Mac, open the Drop app and click Start (it also starts at login). Files wait in the outbox.',
     };
   }
   if (timedOut || elapsedMs > 8000) {
@@ -53,7 +53,7 @@ export function diagnose({ online = true, status = 0, elapsedMs = 0, timedOut = 
 export function classifyStatus(status, body = {}) {
   const msg = body.message || `The Mac answered ${status}.`;
   const next = body.next_step || '';
-  if (status === 401) return new DropError(KIND.AUTH, msg, next || 'Pair this phone again (scripts/pair on the Mac).', { status, code: body.error });
+  if (status === 401) return new DropError(KIND.AUTH, msg, next || 'Pair this phone again (Drop app on the Mac → Pair a Phone…).', { status, code: body.error });
   if (status === 410) return new DropError(KIND.EXPIRED, msg, next || 'Tap Retry to send it again.', { status, code: body.error });
   if (status === 409 && (body.error === 'hash_mismatch' || body.error === 'missing_chunks' || body.error === 'not_uploading')) {
     return new DropError(KIND.RESTART, msg, next, { status, code: body.error });
@@ -71,9 +71,13 @@ export function classifyStatus(status, body = {}) {
   if (status === 507) return new DropError(KIND.PERMANENT, msg, next || 'Free up space on the Mac, then tap Retry.', { status, code: body.error });
   if (status === 413) return new DropError(KIND.PERMANENT, msg, next || 'This file is too large for Drop.', { status, code: body.error });
   if (status === 422) return new DropError(KIND.TEMPORARY, msg, next, { status, code: body.error, retryNow: true });
+  // A chunk of the wrong length (cut short on the way): the Mac asks for it again.
+  if (status === 400 && body.error === 'bad_chunk_length') return new DropError(KIND.TEMPORARY, msg, next, { status, code: body.error, retryNow: true });
   if (status >= 500 || status === 0 || status === 408 || status === 429 || status === 499) {
     const d = diagnose({ status });
-    return new DropError(KIND.TEMPORARY, status >= 502 && status <= 504 ? d.message : msg, status >= 502 && status <= 504 ? d.nextStep : 'Drop will retry on its own.', { status, code: body.error });
+    // Drop's own errors (with an error code) say what is wrong; a bare 502-504 means the server is not running.
+    const down = status >= 502 && status <= 504 && !body.error;
+    return new DropError(KIND.TEMPORARY, down ? d.message : msg, down ? d.nextStep : (next || 'Drop will retry on its own.'), { status, code: body.error });
   }
   if (status >= 400) return new DropError(KIND.PERMANENT, msg, next || 'Tap Retry, or share the file again.', { status, code: body.error });
   return null;

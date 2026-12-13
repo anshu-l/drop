@@ -8,7 +8,7 @@ import { S } from './states.js';
 import { ListView, renderBanners } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.3.1';
 const SLOW_ABS = 3 * 1024 * 1024; // below 3 MB/s on a relayed route counts as slow
 
 let token = null;

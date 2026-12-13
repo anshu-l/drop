@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run every automated test and write a report to docs/test-reports/. Use --all to include slow scenarios.
 source "$(dirname "$0")/_common.sh"
+need_uv
 cd "$DROP_ROOT"
 REPORT="docs/test-reports/$(date +%Y-%m-%d).md"
 mkdir -p docs/test-reports

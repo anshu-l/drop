@@ -128,7 +128,7 @@ A retried failed upload keeps its verified chunks; an expired one starts again.
 combination on loopback, and the browser engine reaches 70–79% of a plain upload on an emulated 20 MB/s
 link (three runs) and ~98% on a relayed-like 4 MB/s link. The flush (7 ms per 8 MiB) is far from limiting. The server
 sends the tuning to the phone in `/status`, so it can be changed without an app update (`chunk_size`,
-`parallel` in `config.toml`). Phone memory use is bounded by about parallel × chunk size (~32 MB).
+`parallel` in `config.toml`). Phone memory use is bounded by the chunks in flight plus those read ahead: about 7 × chunk size (~56 MB), see the 2026-12-13 review (D-031).
 
 ## D-015 The login agent runs a deployed copy outside the repo
 - **Found while testing install:** macOS privacy protection (TCC) blocks background processes started by
@@ -331,3 +331,35 @@ Drop stops working with no hint in Drop itself, so Drop now watches the dates fr
   doctor line (needs the owner to look). The notification plus the window row needs nothing from the owner.
 - Tests: `test_key_expiries_*`, `test_server_reminds_once_a_day_*`, `test_status_json_carries_the_key_warning_*`;
   the window checked with `Drop --describe` and a fake `DROP_TAILSCALE_BIN` (key expiring in 9 days).
+
+## D-031 Independent review of the whole project, and fixes (2026-12-13, 1.3.1)
+At the owner's request three independent reviewers (server and data integrity; phone app; Mac app, install,
+security and docs) read the whole project and reproduced what they could in throwaway tests. None found a
+way to mark a file done without a matching whole-file hash, to overwrite a file, or to expose Drop beyond the
+tailnet. Fixed (each with a test, and the reviewers' own repro scripts re-run against the fix):
+- **Purge never deletes received files.** Uninstall with "Also delete…" refuses while files are held for an
+  unplugged drive (they were reported done to the phone), and deletes only Drop's own named files
+  (drop.db*, config.toml, staging/, held/, its logs), never a whole folder. A destination inside Drop's
+  own data or log folder is refused, and the start-up orphan sweep skips any folder that holds received files.
+- **Held files:** one that can't move (drive full, read-only) no longer stops the others; it is said once and
+  retried with back-off instead of every 5 s. A held file goes into the folder of the day it was received.
+- **Unwritable destination:** a plain permanent error (403 `destination_unwritable`) and one Mac notification,
+  instead of a 500 the phone retried silently forever.
+- **Phone, slow links:** a chunk that times out switches that file to one chunk at a time, and the chunk
+  timeout grows with chunk size (~32 KB/s minimum). Before, links under ~1.5 Mbit/s never progressed.
+- **Phone copies:** an unreadable shared file continues from the phone's complete copy; expired items keep
+  their copy so Retry works after Drop was closed; text or links shared into a second Drop window are sent.
+- **Phone, smaller:** Drop's own 503s keep their message (not "server not running"); a short chunk is re-sent;
+  cancel near "verifying" or of a file shared twice no longer misbehaves; progress resets network back-off;
+  banners update only when they change (screen readers); buttons name their file; leftover speed-test records
+  are removed; app text points to the Mac app instead of Terminal.
+- **Mac app:** Set Up Drop Again in the menu and a row when Drop runs but isn't published; a config.toml typo
+  shows one plain line naming the file; "receiving" counts only transfers that moved in the last 2 minutes;
+  Set Up and Uninstall are disabled, and closing is blocked, while an action runs; CLI calls time out.
+- **Build and scripts:** the app bundles only tracked phone-app files (a stray .DS_Store was served to the
+  tailnet) and no longer contains the build Mac's paths or user name; scripts need uv only to run from source
+  and use the login item's DROP_* settings, as the app does.
+- **Known, not changed (rare, no file lost):** a crash in the instant a verified file moves into `held/`
+  makes the phone re-send it; a crash between a cross-drive publish and its record, followed by a restart
+  with the drive unplugged, can leave a second copy; content re-sent under another name while held is saved
+  twice; a DROP_* setting in the login item can only be removed by editing the plist (the message says so).

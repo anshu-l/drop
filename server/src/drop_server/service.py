@@ -218,6 +218,14 @@ def uninstall(purge: bool = False) -> dict:
     purge: also delete pairing, history, settings and logs."""
     steps: list[str] = []
     cfg = load_config()
+    if purge:
+        held = _held_files(cfg)
+        if held:
+            # They are received files the phone was told are safe: never delete them.
+            return {"ok": False, "steps": steps,
+                    "error": f"{len(held)} received file(s) are kept on the Mac until the destination drive is "
+                             f"connected ({cfg.held_dir}). Connect the drive so Drop can move them, then "
+                             "uninstall again (or uninstall without deleting Drop's data)."}
     if _loaded():
         _bootout()
         steps.append("Stopped Drop")
@@ -237,12 +245,45 @@ def uninstall(purge: bool = False) -> dict:
         shutil.rmtree(old_app, ignore_errors=True)
         steps.append(f"Removed {old_app}")
     if purge:
-        # Only folders that are recognisably Drop's own.
-        if (cfg.data_dir / "drop.db").exists() or (cfg.data_dir / "config.toml").exists():
-            shutil.rmtree(cfg.data_dir, ignore_errors=True)
-            steps.append(f"Deleted {cfg.data_dir}")
-        log_dir = Path(cfg.log_dir)
-        if (log_dir / "drop.log").exists():
-            shutil.rmtree(log_dir, ignore_errors=True)
-            steps.append(f"Deleted {log_dir}")
+        steps += _purge(cfg)
     return {"ok": True, "steps": steps}
+
+
+def _held_files(cfg) -> list[Path]:
+    d = Path(cfg.held_dir)
+    return [p for p in d.iterdir() if p.is_file()] if d.is_dir() else []
+
+
+# Exactly what Drop itself writes. Purge deletes these names and nothing else, so a data or log folder that
+# was set to a folder with other files in it (even the received-files folder) keeps those files.
+_DATA_FILES = ("drop.db", "drop.db-wal", "drop.db-shm", "config.toml", "config.toml.tmp")
+_DATA_DIRS = ("staging", "held")  # staging: unfinished uploads only; held: refused above unless empty
+_LOG_FILES = ("drop.log", *(f"drop.log.{i}" for i in range(1, 10)), "launchd.out.log", "launchd.err.log")
+
+
+def _purge(cfg) -> list[str]:
+    from .config import overlaps
+
+    steps = []
+    data, logs = Path(cfg.data_dir), Path(cfg.log_dir)
+    received = [Path(cfg.dest_root), Path(cfg.fallback_root)]
+    for name in _DATA_FILES:
+        f = data / name
+        if f.is_file():
+            f.unlink()
+    for name in _DATA_DIRS:
+        d = data / name
+        if d.is_dir() and not any(overlaps(d, r) for r in received):
+            shutil.rmtree(d, ignore_errors=True)
+    for name in _LOG_FILES:
+        f = logs / name
+        if f.is_file():
+            f.unlink()
+    for d in (data, logs):
+        try:
+            d.rmdir()  # only if nothing else is in it
+            steps.append(f"Deleted {d}")
+        except OSError:
+            if d.exists():
+                steps.append(f"Deleted Drop's files in {d} (other files there were kept)")
+    return steps

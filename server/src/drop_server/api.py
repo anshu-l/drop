@@ -94,14 +94,14 @@ class App:
         token = h[7:].strip() if h.lower().startswith("bearer ") else ""
         if not token:
             raise TransferError(401, "not_paired", "This phone is not paired with the Mac.",
-                                "Run scripts/pair on the Mac and enter the code in Drop.")
+                                "On the Mac, open the Drop app, click Pair a Phone… and enter the code here.")
         cached = self._token_cache.get(token)
         if cached and time.monotonic() - cached[1] < 60:
             return cached[0]
         dev = await self.db.run(auth.device_for_token, token)
         if not dev:
             raise TransferError(401, "not_paired", "The Mac does not recognise this phone (pairing removed?).",
-                                "Run scripts/pair on the Mac and pair again.")
+                                "On the Mac, open the Drop app, click Pair a Phone… and pair again.")
         self._token_cache[token] = (dev, time.monotonic())
         return dev
 
@@ -122,7 +122,7 @@ class App:
                                                str(data.get("device_name", ""))[:100])
             except auth.PairError as e:
                 await asyncio.sleep(1.0)  # slow down guessing
-                raise TransferError(403, "pair_failed", str(e), "Check the code on the Mac, or run scripts/pair again.")
+                raise TransferError(403, "pair_failed", str(e), "Check the code on the Mac, or click Pair a Phone… again.")
             log.info("paired", extra={"device": dev})
             if self.notifier:
                 self.notifier.info("A phone was paired with Drop.")

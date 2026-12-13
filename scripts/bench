@@ -3,4 +3,5 @@
 #   scripts/bench                      # loopback against a temporary server
 #   scripts/bench --url https://<mac>.ts.net --token <token>   # through tailscale serve
 source "$(dirname "$0")/_common.sh"
+need_uv
 exec "$UV" run --project "$SERVER_DIR" python -m drop_server.bench "$@"

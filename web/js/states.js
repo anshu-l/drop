@@ -30,8 +30,9 @@ export const LABELS = Object.freeze({
 export const END_STATES = new Set([S.DONE, S.ALREADY, S.FAILED, S.EXPIRED, S.NEEDS_RESHARE, S.CANCELLED]);
 export const SAFE_STATES = new Set([S.DONE, S.ALREADY]);
 export const ACTIVE_STATES = new Set([S.QUEUED, S.UPLOADING, S.PAUSED, S.VERIFYING]);
-// End states where the phone's stored copy is deleted (failed keeps it until retried or cleared).
-export const RELEASE_COPY_STATES = new Set([S.DONE, S.ALREADY, S.CANCELLED, S.EXPIRED, S.NEEDS_RESHARE]);
+// End states where the phone's stored copy is deleted. Failed and expired keep it until retried or cleared:
+// Retry must still have the bytes after Drop was closed.
+export const RELEASE_COPY_STATES = new Set([S.DONE, S.ALREADY, S.CANCELLED, S.NEEDS_RESHARE]);
 
 const T = {
   queued: [S.UPLOADING, S.PAUSED, S.CANCELLED, S.NEEDS_RESHARE, S.FAILED, S.DONE, S.ALREADY, S.VERIFYING, S.EXPIRED],

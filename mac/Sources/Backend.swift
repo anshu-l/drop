@@ -83,7 +83,9 @@ enum Runner {
         return env
     }
 
-    static func runSync(_ exe: String, _ args: [String]) -> RunResult {
+    /// Runs a command and waits, at most `timeout` seconds: a child that hangs (e.g. a stat on a dead network
+    /// drive) must not freeze the window's refresh forever.
+    static func runSync(_ exe: String, _ args: [String], timeout: TimeInterval = 60) -> RunResult {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: exe)
         p.arguments = args
@@ -96,6 +98,10 @@ enum Runner {
         p.standardError = err
         p.standardInput = FileHandle.nullDevice
         do { try p.run() } catch { return RunResult(status: -1, out: "", err: error.localizedDescription) }
+        var timedOut = false
+        let watchdog = DispatchWorkItem { if p.isRunning { timedOut = true; p.terminate() } }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: watchdog)
+        defer { watchdog.cancel() }
         // Read both pipes at once so a full stderr can never block the child.
         var errData = Data()
         let group = DispatchGroup()
@@ -107,6 +113,9 @@ enum Runner {
         let outData = out.fileHandleForReading.readDataToEndOfFile()
         group.wait()
         p.waitUntilExit()
+        if timedOut {
+            return RunResult(status: -2, out: "", err: "Drop did not answer within \(Int(timeout)) seconds.")
+        }
         return RunResult(status: p.terminationStatus,
                          out: String(decoding: outData, as: UTF8.self),
                          err: String(decoding: errData, as: UTF8.self))
@@ -127,7 +136,10 @@ enum Runner {
         run(Paths.python, dropArgs(args), done: done)
     }
 
-    static func dropSync(_ args: [String]) -> RunResult { runSync(Paths.python, dropArgs(args)) }
+    static func dropSync(_ args: [String]) -> RunResult {
+        // Set up waits for launchd and Tailscale; everything else answers in seconds.
+        runSync(Paths.python, dropArgs(args), timeout: args.first == "setup" ? 150 : 60)
+    }
 
     static func launchctl(_ args: [String]) -> RunResult { runSync("/bin/launchctl", args) }
 
@@ -229,8 +241,11 @@ struct StatusInfo: Decodable {
     let log_dir: String
     let phone_url: String?
     let key_warning: String?  // a Tailscale key expires within 30 days (or has expired)
+    let published: Bool?      // with --url: Drop is published in the tailnet (nil: Tailscale not available)
+    let active: Int?          // transfers with progress in the last 2 minutes
 
-    var active: Int { (counts["uploading"] ?? 0) + (counts["verifying"] ?? 0) }
+    /// Transfers moving right now (an abandoned upload stays "uploading" for days and doesn't count).
+    var moving: Int { active ?? ((counts["uploading"] ?? 0) + (counts["verifying"] ?? 0)) }
 }
 
 struct Transfer: Decodable {

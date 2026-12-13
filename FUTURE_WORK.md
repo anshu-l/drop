@@ -1,12 +1,13 @@
 # Future work
 
 What changed after the first release, what still needs checking on real devices, and ideas for later.
-Newest first. Design decisions are in [docs/decisions.md](docs/decisions.md) (D-022 to D-030).
+Newest first. Design decisions are in [docs/decisions.md](docs/decisions.md) (D-022 to D-031).
 
 ## Self-contained Drop.app (2026-12-13)
 
 | Change | Why | Decision |
 |---|---|---|
+| Independent review of the whole project (3 reviewers): every confirmed finding fixed with a test, except four rare ones listed in D-031 (1.3.1). | The owner asked for a full sanity check. | D-031 |
 | Tailscale key expiry is watched: Run Checks shows each key's date, the app warns from 30 days before, Drop notifies daily from 14 days before and when a key has expired. (1.3.0) | Both keys expire on 8 June 2027 and the owner plans to renew them then; an expired key silently cuts the phone off. | D-030 |
 | Run Checks reports free space in GB as Finder and the app do (10^9 bytes). | It said 60 GB where the app said 67 GB. | — |
 | Drop.app carries its own Python, the server and the phone app (64 MB). The login agent runs the app's Python; the old copy in Application Support is removed. | Daily use and setup need no Terminal, uv or repository; nothing outside the app can break Drop. | D-029 |

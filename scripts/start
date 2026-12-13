@@ -7,5 +7,6 @@ if [ -f "$PLIST" ]; then
 else
   echo "Drop is not installed as a login item; running in the foreground (Ctrl+C to stop)."
   echo "Run scripts/install to start it at login and restart it automatically."
+  need_uv
   exec "$UV" run --project "$SERVER_DIR" --no-dev python -m drop_server serve
 fi

@@ -10,12 +10,13 @@ import json
 import os
 import sys
 import time
+import tomllib
 import urllib.request
 
 from pathlib import Path
 
 from . import auth, storage, tailscale
-from .config import CONFIG_TEMPLATE, EDITABLE, ConfigError, load_config, set_config_value
+from .config import APP_SUPPORT, CONFIG_TEMPLATE, EDITABLE, ConfigError, load_config, set_config_value
 from .db import connect
 
 
@@ -91,6 +92,10 @@ def status_data(cfg, with_url: bool = False) -> dict:
             "SELECT name, state, size, final_path, reason, held, updated_at FROM uploads WHERE diagnostic = 0"
             " ORDER BY updated_at DESC LIMIT 25")]
         d["paired_devices"] = sum(1 for x in auth.list_devices(conn) if not x["revoked"])
+        # Transfers moving right now. An abandoned upload stays "uploading" for up to 7 days, so count only
+        # those with recent progress: they are what a restart would pause.
+        d["active"] = conn.execute("SELECT COUNT(*) FROM uploads WHERE diagnostic = 0 AND state IN (?, ?)"
+                                   " AND updated_at > ?", ("uploading", "verifying", time.time() - 120)).fetchone()[0]
     finally:
         conn.close()
     available = storage.is_mount_available(cfg.effective_dest_volume())
@@ -103,6 +108,9 @@ def status_data(cfg, with_url: bool = False) -> dict:
         st = tailscale.run_json(["status", "--json"])
         dns = tailscale.self_info(st).get("dns_name")
         d["phone_url"] = f"https://{dns}" if dns else None
+        # Published in the tailnet? None when Tailscale can't be asked (not installed or not running).
+        serve = tailscale.run_json(["serve", "status", "--json"]) if dns else None
+        d["published"] = tailscale.serve_summary(serve, cfg.port)["published"] if dns else None
         soon = [k for k in tailscale.key_expiries(st) if k["days"] <= tailscale.KEY_WARN_DAYS or k["expired"]]
         d["key_warning"] = tailscale.key_message(soon[0]) if soon else None
     return d
@@ -139,7 +147,7 @@ def cmd_unpair(args) -> int:
     conn = connect(cfg.db_path)
     n = auth.revoke_all(conn)
     conn.close()
-    print(f"Removed {n} paired device(s). Restart Drop (scripts/stop; scripts/start) to drop cached sessions.")
+    print(f"Removed {n} paired device(s). Restart Drop (Restart in the Drop app) to drop cached sessions.")
     return 0
 
 
@@ -153,10 +161,11 @@ def cmd_config(args) -> int:
         return 2
     env_key = "DROP_" + args.key.upper()
     if env_key in os.environ:
-        # An environment variable (e.g. recorded in the login item by scripts/install) overrides
-        # config.toml, so writing the file would silently change nothing.
-        print(json.dumps({"ok": False, "error": f"{args.key} is fixed by the {env_key} setting in Drop's login "
-                          f"item. Run scripts/install again without {env_key} to change it here."}))
+        # An environment variable (recorded in the login item) overrides config.toml, so writing the file
+        # would silently change nothing. Setup keeps such settings, so the way out is the plist itself.
+        print(json.dumps({"ok": False, "error": f"{args.key} is fixed by {env_key} in Drop's login item "
+                          f"(~/Library/LaunchAgents/com.drop.server.plist). Delete that entry there, then "
+                          "click Set Up Drop again, to change it here."}))
         return 1
     try:
         set_config_value(cfg.data_dir, args.key, args.value)
@@ -242,7 +251,13 @@ def main(argv=None) -> int:
     s = sub.add_parser("doctor", help="check the setup and print fixes")
     s.set_defaults(fn=lambda a: __import__("drop_server.doctor", fromlist=["main"]).main())
     args = p.parse_args(argv)
-    return args.fn(args)
+    try:
+        return args.fn(args)
+    except tomllib.TOMLDecodeError as e:
+        # A typo in a hand-edited config.toml: one plain line (the Mac app shows it), not a traceback.
+        path = Path(os.environ.get("DROP_DATA_DIR") or APP_SUPPORT).expanduser() / "config.toml"
+        print(f"Drop's settings file has a mistake ({e}). Fix it in {path}, then click Restart.", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

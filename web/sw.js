@@ -2,7 +2,7 @@
 import { recordShared, newId } from './js/outbox.js';
 import { noteFromShare } from './js/notes.js';
 
-const SHELL_VERSION = '1.0.0-7';
+const SHELL_VERSION = '1.3.1-1';
 const CACHE = `drop-shell-${SHELL_VERSION}`;
 const SHELL = [
   '/',
@@ -113,7 +113,7 @@ async function handleShare(event) {
   try {
     // Durable first: the outbox record exists before the page even loads.
     const recs = await recordShared(items, note && !files.length ? 'note' : 'share', shareId);
-    pending.set(shareId, { at: Date.now(), files: files.map((file, i) => ({ recordId: recs[i].id, file })) });
+    pending.set(shareId, { at: Date.now(), recordIds: recs.map((r) => r.id), files: files.map((file, i) => ({ recordId: recs[i].id, file })) });
   } catch (err) {
     // IndexedDB unavailable: hand the files to the page, which records them itself.
     pending.set(shareId, { at: Date.now(), unrecorded: true, files: files.map((file) => ({ recordId: null, file })), note });
