@@ -26,6 +26,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
                                   color: .secondaryLabelColor)
     private lazy var notifButton = button("Allow…", #selector(openNotificationSettings))
     private lazy var notifRow = row([notifNote, notifButton])
+    // Tailscale key expiry (from 30 days before)
+    private let keyNote = label("", color: .systemOrange)
+    private lazy var keyButton = button("Open Admin Console", #selector(openAdminConsole))
+    private lazy var keyRow = row([keyNote, keyButton])
+    private var keyWarning: String?
     // Folder
     private let folder = label("")
     private let folderNote = label("", color: .secondaryLabelColor)
@@ -90,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
         if r.ok, let st = try? JSONDecoder().decode(StatusInfo.self, from: Data(r.out.utf8)) {
             status = st
             phoneURL = st.phone_url
+            keyWarning = st.key_warning
         } else {
             statusProblem = String(r.message.prefix(300))
         }
@@ -205,7 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
                            size: 11, color: .tertiaryLabelColor)
 
         let stack = NSStackView(views: [
-            statusRow, setupRow, notifRow, separator(),
+            statusRow, setupRow, keyRow, notifRow, separator(),
             header("Phone"), flexible(address), flexible(paired), phoneRow, separator(),
             header("Received files"), folderRow, flexible(folderNote, truncate: .byWordWrapping), dayFolders, separator(),
             row([header("Recent transfers"), flexible(summary, truncate: .byTruncatingTail)]), scroll, empty,
@@ -229,11 +235,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
             stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
         ]
         // Full-width rows (minus the insets).
-        setupNote.lineBreakMode = .byWordWrapping
-        setupNote.maximumNumberOfLines = 3
-        setupNote.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        setupNote.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        for v in [statusRow, setupRow, folderRow, scroll, folderNote, address, paired, bottomRow] as [NSView] {
+        for note in [setupNote, keyNote] {
+            note.lineBreakMode = .byWordWrapping
+            note.maximumNumberOfLines = 3
+            note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            note.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        }
+        for v in [statusRow, setupRow, keyRow, folderRow, scroll, folderNote, address, paired, bottomRow] as [NSView] {
             cons.append(v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40))
         }
         for v in stack.arrangedSubviews where v is NSBox {
@@ -300,7 +308,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
             }
             if gen != self.generation { return }  // started before an action finished: stale
             if r.ok, let st = try? JSONDecoder().decode(StatusInfo.self, from: Data(r.out.utf8)) {
-                if withURL { self.phoneURL = st.phone_url }
+                if withURL {
+                    self.phoneURL = st.phone_url
+                    self.keyWarning = st.key_warning
+                }
                 let before = self.status?.paired_devices
                 self.status = st
                 if let sheet = self.pairSheet, st.paired_devices > sheet.baseline, before != nil { sheet.paired() }
@@ -334,6 +345,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
         let st = status
         let running = st?.running ?? false
         renderSetup(setup)
+        keyNote.stringValue = keyWarning ?? ""
+        keyRow.isHidden = keyWarning == nil
         if !installed && !running {
             dot.textColor = .systemOrange
             headline.stringValue = "Drop isn't set up on this Mac yet"
@@ -675,6 +688,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTa
             // doctor exits 1 when it finds a problem; its report is the useful part either way.
             sheet.set(r.out.isEmpty ? r.message : r.out + (r.err.isEmpty ? "" : "\n" + r.err))
         }
+    }
+
+    @objc private func openAdminConsole() {
+        if let url = URL(string: "https://login.tailscale.com/admin/machines") { NSWorkspace.shared.open(url) }
     }
 
     @objc private func openNotificationSettings() {

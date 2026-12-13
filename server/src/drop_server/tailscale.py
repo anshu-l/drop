@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import time
+from datetime import datetime
 
 CANDIDATES = [
     "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
@@ -78,6 +79,45 @@ def self_info(status: dict | None) -> dict:
         "magic_dns_suffix": status.get("MagicDNSSuffix"),
         "online": s.get("Online"),
     }
+
+
+KEY_WARN_DAYS = 30     # the Mac app and doctor warn from here
+KEY_NOTIFY_DAYS = 14   # the server posts a daily notification from here
+
+
+def key_expiries(status: dict | None, now: float | None = None) -> list[dict]:
+    """When the Mac's and the phones' Tailscale keys expire, soonest first. When a key expires the device
+    drops off the tailnet until someone logs in on it again, and Drop stops working with it. Devices with key
+    expiry turned off report no KeyExpiry and are left out."""
+    if not status:
+        return []
+    now = time.time() if now is None else now
+    nodes = [("Mac", status.get("Self") or {})]
+    nodes += [("phone", p) for p in (status.get("Peer") or {}).values()
+              if (p.get("OS") or "").lower() in ("android", "ios")]
+    out = []
+    for kind, node in nodes:
+        exp = node.get("KeyExpiry")
+        if not exp:
+            continue
+        try:
+            at = datetime.fromisoformat(exp.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            continue
+        out.append({"device": (node.get("HostName") or kind).replace("’", "'"), "kind": kind,
+                    "expires": exp, "date": datetime.fromtimestamp(at).strftime("%-d %B %Y"),
+                    "days": round((at - now) / 86400, 1), "expired": bool(node.get("Expired")) or at <= now})
+    return sorted(out, key=lambda k: k["days"])
+
+
+def key_message(k: dict) -> str:
+    if k["expired"]:
+        return (f"The Tailscale key of {k['device']} has expired, so Drop can't reach it. "
+                f"On {k['device']}, open Tailscale and log in again.")
+    days = max(0, int(k["days"]))
+    when = "today" if days == 0 else ("tomorrow" if days == 1 else f"in {days} days")
+    return (f"The Tailscale key of {k['device']} expires {when} ({k['date']}). Drop stops working with it then. "
+            f"On {k['device']}, open Tailscale and log in again, or turn off key expiry in the admin console.")
 
 
 def serve_summary(serve: dict | None, port: int) -> dict:

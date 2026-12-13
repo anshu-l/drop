@@ -158,3 +158,66 @@ def test_notifications_use_the_app_the_server_runs_from(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "prefix", str(app / "Contents" / "Resources" / "runtime" / "python"))
     monkeypatch.setattr(notify, "APP_CANDIDATES", [])
     assert notify.app_binary() == str(exe)
+
+
+# --------------------------------------------------------------------------- Tailscale key expiry
+def _ts_status(now, mac_days=None, phone_days=None, phone_expired=False):
+    from datetime import datetime, timezone
+
+    def at(days):
+        return datetime.fromtimestamp(now + days * 86400, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    st = {"Self": {"HostName": "Anshul’s MacBook Air"}, "Peer": {
+        "a": {"HostName": "Galaxy S23 Ultra", "OS": "android"},
+        "b": {"HostName": "server", "OS": "linux", "KeyExpiry": at(1)},   # not a phone: ignored
+    }}
+    if mac_days is not None:
+        st["Self"]["KeyExpiry"] = at(mac_days)
+    if phone_days is not None:
+        st["Peer"]["a"]["KeyExpiry"] = at(phone_days)
+        st["Peer"]["a"]["Expired"] = phone_expired
+    return st
+
+
+def test_key_expiries_lists_the_mac_and_phones_soonest_first():
+    now = 1_800_000_000.0
+    keys = tailscale.key_expiries(_ts_status(now, mac_days=40, phone_days=10), now)
+    assert [(k["device"], k["kind"], k["days"]) for k in keys] == [
+        ("Galaxy S23 Ultra", "phone", 10.0), ("Anshul's MacBook Air", "Mac", 40.0)]
+    assert "expires in 10 days" in tailscale.key_message(keys[0])
+    assert tailscale.key_expiries(_ts_status(now), now) == []  # key expiry turned off on both
+    assert tailscale.key_expiries(None) == []
+    gone = tailscale.key_expiries(_ts_status(now, phone_days=-2, phone_expired=True), now)[0]
+    assert gone["expired"] and "has expired" in tailscale.key_message(gone)
+
+
+def test_server_reminds_once_a_day_from_14_days_before(tmp_path, monkeypatch):
+    from drop_server.api import App
+
+    now = 1_800_000_000.0
+    status = {"value": _ts_status(now, mac_days=30, phone_days=20)}
+    monkeypatch.setattr(tailscale, "run_json", lambda args, timeout=4.0: status["value"])
+    app = App(config.Config(data_dir=tmp_path / "d", log_dir=tmp_path / "l", dest_root=tmp_path / "r", notify=False))
+    sent = []
+    monkeypatch.setattr(app.notifier, "info", sent.append)
+    run = lambda t: __import__("asyncio").run(app.check_keys(t))
+    assert run(now) is None                              # 20 days left: only the app and doctor warn
+    status["value"] = _ts_status(now, mac_days=30, phone_days=13)
+    assert "Galaxy S23 Ultra expires in 13 days" in run(now)
+    assert run(now + 3600) is None                       # same day: once
+    assert run(now + 86400) is not None                  # next day: again
+    assert len(sent) == 2
+
+
+def test_status_json_carries_the_key_warning_from_30_days(tmp_path, monkeypatch):
+    import time as _t
+
+    now = _t.time()
+    cfg = config.Config(data_dir=tmp_path / "d", log_dir=tmp_path / "l", dest_root=tmp_path / "r", port=1)
+    cfg.data_dir.mkdir()
+    status = {"value": _ts_status(now, mac_days=45, phone_days=90)}
+    monkeypatch.setattr(tailscale, "run_json", lambda args, timeout=4.0: status["value"])
+    assert cli.status_data(cfg, with_url=True)["key_warning"] is None
+    status["value"] = _ts_status(now, mac_days=25, phone_days=90)
+    w = cli.status_data(cfg, with_url=True)["key_warning"]
+    assert w.startswith("The Tailscale key of Anshul's MacBook Air expires in 2")

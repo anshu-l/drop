@@ -49,6 +49,10 @@ M0–M2 were built together (the protocol, outbox and recovery are tightly linke
 - On the owner's Mac: switched the running server to the app, tested automatic repair, uninstall + set up
   from scratch (pairing, folder and address kept), Run Checks all ✔.
 
+## 2026-12-13: Tailscale key reminders (1.3.0)
+- Run Checks, the Mac app (from 30 days) and a daily notification (from 14 days, D-030) watch the Mac's and
+  the phone's key expiry (both 8 June 2027 on the owner's tailnet). Checked with a fake Tailscale in the app.
+
 ## Not verified here (needs the owner)
 - Real phone, share sheet, Chrome background behaviour, OPFS quota, Android file dates.
 - Real Tailscale path, route direct/relayed, campus Wi-Fi vs hotspot speeds (the 70% target on the real path).

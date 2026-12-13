@@ -315,3 +315,19 @@ starting, with no visible reason, and setting up needed Terminal.
 - Tested on the owner's Mac: install switched the running server to the app (pid's executable is the app's
   Python; 1.2.0); broken login item repaired automatically; uninstall (keep data) then Set Up from scratch
   restored the same pairing, folder and tailnet address; Run Checks all ✔; signature valid after running.
+
+## D-030 Watch Tailscale key expiry (2026-12-13)
+Tailscale device keys expire (on the owner's tailnet: Mac and phone both on 8 June 2027) and the owner
+chose to renew them then rather than turn expiry off. An expired key drops the device off the tailnet and
+Drop stops working with no hint in Drop itself, so Drop now watches the dates from `tailscale status --json`
+(`KeyExpiry` of Self and of Android/iOS peers; a device with expiry turned off has none and is skipped):
+- **Run Checks:** one line per key with its date; warning within 30 days, failure once expired.
+- **Mac app:** an orange row from 30 days before, naming the device, with **Open Admin Console**
+  (`status --json --url` carries `key_warning`, read when the window becomes active).
+- **Notification:** the server checks a minute after start and then hourly, and from 14 days before (and
+  after expiry) posts one notification a day. Only the soonest key is mentioned. Restarting the server on the
+  same day can repeat it; acceptable for something that happens twice a year.
+- Considered: a calendar event (needs calendar access, and stale if the key is renewed early); only the
+  doctor line (needs the owner to look). The notification plus the window row needs nothing from the owner.
+- Tests: `test_key_expiries_*`, `test_server_reminds_once_a_day_*`, `test_status_json_carries_the_key_warning_*`;
+  the window checked with `Drop --describe` and a fake `DROP_TAILSCALE_BIN` (key expiring in 9 days).

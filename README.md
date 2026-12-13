@@ -254,6 +254,8 @@ window doesn't need to be open). Open the window from Spotlight when you want to
 - **Pair a Phone…** (QR code and 6-digit code on screen) or **Remove Phones…**;
 - change the received-files folder or turn day folders on/off (Drop restarts by itself to use it);
 - **Start / Stop / Restart** Drop, **Run Checks…** (the doctor) and **Open Log**;
+- see a warning from 30 days before the Mac's or the phone's Tailscale key expires (with **Open Admin
+  Console**); from 14 days before, Drop also posts a daily notification;
 - **Set Up Drop** on a new Mac, and **Drop → Uninstall Drop…** (received files are kept; optionally also
   delete pairing, history and settings).
 
@@ -305,6 +307,7 @@ app's own copy of the server code when Drop.app is installed.
 |---|---|
 | Drop isn't in the share menu | Install it from Chrome (⋮ → Install app), not as a bookmark. Look under **More** in the share sheet. Samsung Internet isn't supported. |
 | "Tailscale is probably off on this phone" | Open the Tailscale app on the phone and switch it on. |
+| "The Tailscale key of … expires" / "has expired" | Tailscale keys expire about every 6 months. On that device, open Tailscale and log in again (or turn off key expiry for it: admin console → Machines → ⋯ → Disable key expiry). Run Checks shows each key's date. |
 | "The Mac is not answering" | The Mac is asleep, offline or the lid is closed. Wake it; Drop resumes. |
 | "The Drop server is not running" | Drop app → **Start**. If it keeps stopping, **Open Log** (also `~/Library/Logs/Drop/launchd.err.log`). |
 | "This phone is not paired" / "re-pair" | Drop app → **Pair a Phone…**, then enter the code in Drop on the phone. |

@@ -228,6 +228,7 @@ struct StatusInfo: Decodable {
     let data_dir: String
     let log_dir: String
     let phone_url: String?
+    let key_warning: String?  // a Tailscale key expires within 30 days (or has expired)
 
     var active: Int { (counts["uploading"] ?? 0) + (counts["verifying"] ?? 0) }
 }

@@ -1,12 +1,14 @@
 # Future work
 
 What changed after the first release, what still needs checking on real devices, and ideas for later.
-Newest first. Design decisions are in [docs/decisions.md](docs/decisions.md) (D-022 to D-029).
+Newest first. Design decisions are in [docs/decisions.md](docs/decisions.md) (D-022 to D-030).
 
 ## Self-contained Drop.app (2026-12-13)
 
 | Change | Why | Decision |
 |---|---|---|
+| Tailscale key expiry is watched: Run Checks shows each key's date, the app warns from 30 days before, Drop notifies daily from 14 days before and when a key has expired. (1.3.0) | Both keys expire on 8 June 2027 and the owner plans to renew them then; an expired key silently cuts the phone off. | D-030 |
+| Run Checks reports free space in GB as Finder and the app do (10^9 bytes). | It said 60 GB where the app said 67 GB. | — |
 | Drop.app carries its own Python, the server and the phone app (64 MB). The login agent runs the app's Python; the old copy in Application Support is removed. | Daily use and setup need no Terminal, uv or repository; nothing outside the app can break Drop. | D-029 |
 | **Set Up Drop** and **Drop → Uninstall Drop…** in the app (also `drop_server setup` / `uninstall`, used by the scripts). The app repairs its login item by itself if it was moved. | A new Mac only needs a copy of Drop.app. | D-029 |
 | `scripts/test` also builds Drop.app and checks its signature and bundled server. | A broken bundle is caught before it is installed. | D-029 |
@@ -54,8 +56,8 @@ on the real devices works; the items are ticked on that report.
 - [x] File dates on the Mac match the originals (Diagnostics → File date check).
 - [x] Speed ceiling: run the speed test on `/diagnostics.html`. If the baseline is well above 12 MB/s, tune
       `chunk_size` / `parallel` (`scripts/bench`).
-- [ ] Before June 2027: Tailscale key expiry. Log in again on each device, or turn off key expiry for both
-      machines in the admin console.
+- [ ] Before 8 June 2027: Tailscale key expiry (both keys). Log in again on each device, or turn off key
+      expiry for both machines in the admin console. Drop reminds you from 30 days before (D-030).
 
 ## Ideas for later
 

@@ -17,7 +17,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from . import __version__ as _pkg_version  # noqa: F401
-from . import auth, storage
+from . import auth, storage, tailscale
 from .config import Config
 from .db import Database
 from .notify import Notifier
@@ -83,6 +83,7 @@ class App:
         self.awake = Awake(enabled=cfg.caffeinate, idle=cfg.awake_idle)
         self.svc = TransferService(cfg, self.db, notifier=self.notifier, awake=self.awake)
         self.routes = RouteCache()
+        self._key_warned: str | None = None  # the day the Tailscale key reminder was last sent
         self._tasks: list[asyncio.Task] = []
         self.started = time.time()
         self._token_cache: dict[str, tuple[str, float]] = {}
@@ -238,6 +239,9 @@ class App:
 
     # ----------------------------------------------------------------- lifecycle
     async def _housekeeping(self):
+        # Shortly after start (e.g. after login), then hourly: an expired key matters at once.
+        await asyncio.sleep(min(60.0, self.cfg.sweep_interval))
+        await self.check_keys()
         while True:
             await asyncio.sleep(self.cfg.sweep_interval)
             try:
@@ -245,6 +249,28 @@ class App:
                 await self.svc.publish_held()
             except Exception:
                 log.exception("housekeeping_error")
+            await self.check_keys()
+
+    async def check_keys(self, now: float | None = None) -> str | None:
+        """Once a day, from 14 days before a Tailscale key expires (and after), say so on the Mac: an expired
+        key silently cuts the phone off from Drop. Returns the message sent, if any."""
+        try:
+            st = await asyncio.to_thread(tailscale.run_json, ["status", "--json"])
+            soon = [k for k in tailscale.key_expiries(st, now)
+                    if k["days"] <= tailscale.KEY_NOTIFY_DAYS or k["expired"]]
+        except Exception:
+            log.exception("key_check_error")
+            return None
+        if not soon:
+            return None
+        day = time.strftime("%Y-%m-%d", time.localtime(now))
+        if self._key_warned == day:
+            return None
+        self._key_warned = day
+        msg = tailscale.key_message(soon[0])
+        log.warning("tailscale_key_expiring", extra={"device": soon[0]["device"], "days": soon[0]["days"]})
+        self.notifier.info(msg)
+        return msg
 
     async def _drive_watch(self):
         was = self.svc.dest_available()

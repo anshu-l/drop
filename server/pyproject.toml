@@ -1,6 +1,6 @@
 [project]
 name = "drop-server"
-version = "1.2.0"
+version = "1.3.0"
 description = "Drop: reliable phone-to-Mac file transfer (Mac server)"
 requires-python = ">=3.12"
 dependencies = [

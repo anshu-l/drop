@@ -78,7 +78,8 @@ def check(rep: Report) -> None:
                 "Files are held on the internal disk until it is connected")
     else:
         free = storage.free_bytes(root)
-        rep.add(OK if free > 5 * 1024 ** 3 else WARN, "Destination", f"{root} ({free / 1024 ** 3:.1f} GB free)",
+        # GB as Finder and the Mac app count them (10^9 bytes).
+        rep.add(OK if free > 5 * 1024 ** 3 else WARN, "Destination", f"{root} ({free / 1e9:.1f} GB free)",
                 "Free up space or set dest_root to an external drive in ~/Library/Application Support/Drop/config.toml")
     # Tailscale
     cli = tailscale.find_cli()
@@ -94,6 +95,14 @@ def check(rep: Report) -> None:
                 "Open the Tailscale app on the Mac and sign in / connect.")
         return
     rep.add(OK, "Tailscale", "connected")
+    for k in tailscale.key_expiries(st):
+        if k["expired"]:
+            rep.add(FAIL, f"Tailscale key: {k['device']}", "expired", tailscale.key_message(k))
+        elif k["days"] <= tailscale.KEY_WARN_DAYS:
+            rep.add(WARN, f"Tailscale key: {k['device']}", f"expires {k['date']} (in {int(k['days'])} days)",
+                    tailscale.key_message(k))
+        else:
+            rep.add(OK, f"Tailscale key: {k['device']}", f"expires {k['date']} (in {int(k['days'])} days)")
     dns = info.get("dns_name")
     if not dns:
         rep.add(FAIL, "MagicDNS name", "missing", "Enable MagicDNS in the Tailscale admin console (DNS page).")

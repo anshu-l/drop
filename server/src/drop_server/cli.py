@@ -100,8 +100,11 @@ def status_data(cfg, with_url: bool = False) -> dict:
     d["data_dir"] = str(cfg.data_dir)
     d["log_dir"] = str(cfg.log_dir)
     if with_url:
-        url = public_url(cfg)
-        d["phone_url"] = url if url.startswith("https://") else None
+        st = tailscale.run_json(["status", "--json"])
+        dns = tailscale.self_info(st).get("dns_name")
+        d["phone_url"] = f"https://{dns}" if dns else None
+        soon = [k for k in tailscale.key_expiries(st) if k["days"] <= tailscale.KEY_WARN_DAYS or k["expired"]]
+        d["key_warning"] = tailscale.key_message(soon[0]) if soon else None
     return d
 
 
